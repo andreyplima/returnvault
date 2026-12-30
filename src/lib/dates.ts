@@ -5,6 +5,7 @@ import type {
   TrackedItem,
   UpcomingReminder,
 } from "./types";
+import { getRegistrationInfo, getRegistrationReminderHit } from "./registration";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -274,6 +275,8 @@ export function filterItems(
           return countdown.isOpen && countdown.daysLeft <= 7;
         case "warranty":
           return warranty.active;
+        case "register":
+          return getRegistrationInfo(item, referenceDate).pending;
         case "closed":
           return !countdown.isOpen;
         case "all":
@@ -364,6 +367,41 @@ export function getUpcomingReminders(
         });
       }
     }
+  }
+
+  for (const item of items) {
+    const hit = getRegistrationReminderHit(
+      item,
+      referenceDate,
+      prefs.leadDays,
+      matchesSelectedLeadDays
+    );
+    if (!hit) continue;
+    const id = `registration:${item.id}:${hit.date}`;
+    if (prefs.dismissedIds.includes(id)) continue;
+    const info = getRegistrationInfo(item, referenceDate);
+    let summary: string;
+    if (hit.occurrence !== null) {
+      summary = `Register ${item.itemName} with the brand if registration is needed (reminder ${hit.occurrence} of 4).`;
+    } else if (hit.daysLeft === 0) {
+      summary = `Registration deadline for ${item.itemName} is today (${formatShortDate(hit.date)}).`;
+    } else {
+      summary = `${hit.daysLeft} ${hit.daysLeft === 1 ? "day" : "days"} left to register ${item.itemName} (${formatShortDate(hit.date)}).`;
+    }
+    reminders.push({
+      id,
+      item,
+      kind: "registration",
+      daysLeft: info.deadline ? hit.daysLeft : 0,
+      deadlineDate: hit.date,
+      urgency:
+        info.deadline && hit.daysLeft <= 3
+          ? "critical"
+          : info.deadline
+            ? "urgent"
+            : "info",
+      summary,
+    });
   }
 
   return reminders.sort((a, b) => a.daysLeft - b.daysLeft);

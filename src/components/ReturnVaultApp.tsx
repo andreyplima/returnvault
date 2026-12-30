@@ -39,8 +39,11 @@ import {
   saveLocalItems,
   saveLocalLogs,
   saveLocalPrefs,
+  updateAmplifyItemRegistration,
   updateAmplifyItemStatus,
 } from "@/lib/data-adapter";
+import { countPendingRegistrations, getRegistrationInfo } from "@/lib/registration";
+import type { RegistrationPatch } from "./RegistrationCard";
 import { buildDemoItems, DEFAULT_REMINDER_PREFS } from "@/lib/sample-data";
 import type {
   FilterTab,
@@ -63,6 +66,7 @@ const FILTER_TABS: { id: FilterTab; label: string }[] = [
   { id: "returnable", label: "Returnable" },
   { id: "urgent", label: "Urgent" },
   { id: "warranty", label: "Warranty" },
+  { id: "register", label: "Register warranties" },
   { id: "closed", label: "Closed" },
 ];
 
@@ -205,6 +209,11 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
     [items, activeTab, searchQuery, referenceDate]
   );
 
+  const pendingRegistrationCount = useMemo(
+    () => countPendingRegistrations(items, referenceDate),
+    [items, referenceDate]
+  );
+
   const upcomingReminders = useMemo(
     () => getUpcomingReminders(items, prefs, referenceDate),
     [items, prefs, referenceDate]
@@ -321,6 +330,45 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
         ? `Marked ${item.itemName} as returned.`
         : `Restored ${item.itemName} to active tracking.`
     );
+  };
+
+  const handleUpdateRegistration = async (
+    item: TrackedItem,
+    patch: RegistrationPatch
+  ): Promise<boolean> => {
+    const seq = authSeqRef.current;
+    const updated: TrackedItem = { ...item, ...patch };
+    if (cloudState === "connected") {
+      try {
+        await updateAmplifyItemRegistration(updated);
+        if (seq !== authSeqRef.current) return false;
+        setItems((prev) => prev.map((row) => (row.id === item.id ? updated : row)));
+        setVaultItem((prev) => (prev && prev.id === item.id ? updated : prev));
+        showToast(`Updated registration for ${item.itemName}.`);
+        return true;
+      } catch (err) {
+        if (seq !== authSeqRef.current) return false;
+        showToast(
+          err instanceof Error ? err.message : "Could not update registration."
+        );
+        return false;
+      }
+    }
+    if (cloudState !== "local") return false;
+    const candidate = items.map((row) => (row.id === item.id ? updated : row));
+    const saveRes = saveLocalItems(candidate);
+    if (!saveRes.ok) {
+      showToast(saveRes.error ?? "Could not save registration change.");
+      return false;
+    }
+    setItems(candidate);
+    setVaultItem((prev) => (prev && prev.id === item.id ? updated : prev));
+    showToast(
+      patch.registrationStatus === "registered"
+        ? `Marked ${item.itemName} as registered.`
+        : `Updated registration for ${item.itemName}.`
+    );
+    return true;
   };
 
   const handleDeleteItem = async (item: TrackedItem) => {
@@ -599,6 +647,37 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
           )}
         </section>
 
+        {/* Warranty registration helper strip */}
+        <button
+          type="button"
+          onClick={() =>
+            setActiveTab((prev) => (prev === "register" ? "all" : "register"))
+          }
+          aria-pressed={activeTab === "register"}
+          className={`btn-interactive mt-4 flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left sm:px-5 ${
+            activeTab === "register"
+              ? "border-[#0F766E] bg-[#E8F5F3]"
+              : "border-[#E2E5E0] bg-white"
+          }`}
+        >
+          <span className="min-w-0">
+            <span className="flex items-center gap-2 text-[15px] font-semibold text-[#12191C]">
+              Register warranties
+              <span className="inline-flex min-w-[22px] items-center justify-center rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[13px] font-semibold text-[#B45309] tabular">
+                {pendingRegistrationCount}
+              </span>
+            </span>
+            <span className="mt-0.5 block text-[13px] text-[#5E6B73]">
+              {pendingRegistrationCount === 0
+                ? "All purchases are registered or marked not needed."
+                : `${pendingRegistrationCount} ${pendingRegistrationCount === 1 ? "purchase" : "purchases"} not registered yet. Open a receipt to register in about a minute.`}
+            </span>
+          </span>
+          <span className="shrink-0 text-[13px] font-medium text-[#0F766E]">
+            {activeTab === "register" ? "Show all" : "Show"}
+          </span>
+        </button>
+
         {/* Filter & Search bar */}
         <section
           aria-label="Filter purchases"
@@ -625,6 +704,11 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
                   }`}
                 >
                   {tab.label}
+                  {tab.id === "register" && pendingRegistrationCount > 0 && (
+                    <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded bg-[#FEF3C7] px-1 text-[12px] font-semibold text-[#B45309] tabular">
+                      {pendingRegistrationCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -726,6 +810,23 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
                           {item.storeName} · {formatShortDate(item.purchaseDate)}
                           {item.orderNumber ? ` · #${item.orderNumber}` : ""}
                         </p>
+                        {(() => {
+                          const reg = getRegistrationInfo(item, referenceDate);
+                          if (reg.status === "not_started" && reg.needed !== "yes") return null;
+                          return (
+                            <span
+                              className={`mt-1 inline-flex rounded px-1.5 py-0.5 text-[12px] font-semibold ${
+                                reg.status === "registered"
+                                  ? "bg-[#E6F4F1] text-[#0F766E]"
+                                  : reg.status === "not_needed"
+                                    ? "bg-[#EEF0EE] text-[#526069]"
+                                    : "bg-[#FEF3C7] text-[#B45309]"
+                              }`}
+                            >
+                              {reg.status === "not_started" ? reg.countdownLabel : reg.label}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
 
@@ -879,6 +980,11 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
         cloudState={cloudState}
         onClose={() => setVaultItem(null)}
         onOpenClaim={(item) => setClaimItem(item)}
+        ownerName={customerName}
+        ownerEmail={
+          cloudState === "connected" ? cloudEmail || prefs.email : prefs.email
+        }
+        onUpdateRegistration={handleUpdateRegistration}
       />
 
       <ClaimLetterDrawer

@@ -4,6 +4,7 @@ import {
   matchRetailerPolicy,
   suggestReturnWindow,
 } from "./retailers";
+import { suggestRegistrationForNewItem } from "./registration";
 import { SAMPLE_RECEIPT_PHOTO_NAME } from "./sample-data";
 import type { ExtractedLineItem, ExtractedReceipt } from "./types";
 
@@ -166,6 +167,38 @@ function extractItemsFromEmail(text: string, storeName: string): ExtractedLineIt
   }
 
   return items;
+}
+
+/**
+ * Adds offline registration suggestions from the curated brand table so the
+ * helper works without Bedrock. Works for both local-parser and Bedrock output.
+ */
+export function withRegistrationSuggestions(
+  receipt: ExtractedReceipt
+): ExtractedReceipt {
+  return {
+    ...receipt,
+    items: receipt.items.map((item) => {
+      const suggestion = suggestRegistrationForNewItem(
+        item.itemName,
+        receipt.storeName
+      );
+      const needed =
+        item.registrationNeeded === "yes" || item.registrationNeeded === "no"
+          ? item.registrationNeeded
+          : suggestion.registrationNeeded;
+      const url =
+        typeof item.registrationUrl === "string" &&
+        /^https?:\/\//i.test(item.registrationUrl)
+          ? item.registrationUrl
+          : suggestion.registrationUrl;
+      return {
+        ...item,
+        registrationNeeded: needed,
+        registrationUrl: url,
+      };
+    }),
+  };
 }
 
 export function parseOrderEmailLocally(emailText: string): ExtractedReceipt {

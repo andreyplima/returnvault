@@ -23,6 +23,12 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
     receiptImageUrl: string;
     receiptFileName: string;
     notes?: string;
+    serialNumber?: string;
+    registrationNeeded?: TrackedItem["registrationNeeded"];
+    registrationDeadlineDays?: number;
+    registrationUrl?: string;
+    registrationStatus?: TrackedItem["registrationStatus"];
+    registeredDaysAgo?: number;
   }): TrackedItem => {
     const purchaseDate = addDays(referenceDate, -params.daysAgo);
     return {
@@ -44,6 +50,18 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
       receiptFileName: params.receiptFileName,
       notes: params.notes ?? "",
       createdAt: `${purchaseDate}T15:30:00.000Z`,
+      serialNumber: params.serialNumber ?? null,
+      registrationNeeded: params.registrationNeeded ?? null,
+      registrationDeadline:
+        params.registrationDeadlineDays !== undefined
+          ? addDays(purchaseDate, params.registrationDeadlineDays)
+          : null,
+      registrationUrl: params.registrationUrl ?? null,
+      registrationStatus: params.registrationStatus ?? null,
+      registeredOn:
+        params.registeredDaysAgo !== undefined
+          ? addDays(referenceDate, -params.registeredDaysAgo)
+          : null,
     };
   };
 
@@ -62,6 +80,11 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
       receiptImageUrl: "/sample-receipts/receipt-bestbuy.svg",
       receiptFileName: "receipt-bestbuy.svg",
       notes: "Original box and carrying case kept in hall closet.",
+      serialNumber: "SN-XM5-4471902",
+      registrationNeeded: "yes",
+      registrationStatus: "not_started",
+      registrationDeadlineDays: 16,
+      registrationUrl: "https://productregistration.sony.com/",
     }),
     mk({
       id: "demo-apple-watch",
@@ -77,6 +100,9 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
       receiptImageUrl: "/sample-receipts/receipt-apple.svg",
       receiptFileName: "receipt-apple.svg",
       notes: "Testing battery life against daily workouts before deciding.",
+      serialNumber: "AW11-GK72Q4",
+      registrationNeeded: "no",
+      registrationStatus: "not_needed",
     }),
     mk({
       id: "demo-amazon-breville",
@@ -92,6 +118,11 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
       receiptImageUrl: "/sample-receipts/receipt-amazon.svg",
       receiptFileName: "receipt-amazon.svg",
       notes: "2-year limited appliance warranty; serial registered.",
+      serialNumber: "BES870XL-22A0917",
+      registrationNeeded: "yes",
+      registrationStatus: "registered",
+      registeredDaysAgo: 12,
+      registrationUrl: "https://www.breville.com/en-us/product-registration",
     }),
     mk({
       id: "demo-homedepot-dewalt",
@@ -107,6 +138,10 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
       receiptImageUrl: "/sample-receipts/receipt-homedepot.svg",
       receiptFileName: "receipt-homedepot.svg",
       notes: "Thermal receipt scanned right after checkout so ink never fades.",
+      serialNumber: "DW-DCD791-88301",
+      registrationNeeded: "yes",
+      registrationStatus: "not_started",
+      registrationUrl: "https://www.dewalt.com/en-us/resources/my-dewalt",
     }),
     mk({
       id: "demo-costco-monitor",

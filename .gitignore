@@ -21,3 +21,6 @@ amplifyconfiguration.json
 npm-debug.log*
 .DS_Store
 *.tsbuildinfo
+
+# Static export deploy artifact
+returnvault-static.zip

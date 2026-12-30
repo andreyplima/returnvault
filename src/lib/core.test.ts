@@ -88,7 +88,13 @@ describe("ReturnVault deterministic date and ledger math", () => {
 
   it("respects individual lead-day buckets, empty selection, and REMINDER_DEFAULT_LEAD_DAYS", () => {
     const items = buildDemoItems(REF_DATE);
-    const reminders = getUpcomingReminders(items, DEFAULT_REMINDER_PREFS, REF_DATE);
+    // Assert on return reminders only: demo data also carries warranty
+    // registration reminders (Sony due in 3 days, DeWalt no-deadline weekly).
+    const reminders = getUpcomingReminders(
+      items,
+      DEFAULT_REMINDER_PREFS,
+      REF_DATE
+    ).filter((r) => r.kind === "return");
     expect(reminders).toHaveLength(2);
     expect(reminders[0].daysLeft).toBe(2);
     expect(reminders[1].daysLeft).toBe(5);
@@ -99,7 +105,9 @@ describe("ReturnVault deterministic date and ledger math", () => {
       { ...DEFAULT_REMINDER_PREFS, leadDays: [7, 1] },
       REF_DATE
     );
-    expect(withoutThreeDay.map((r) => r.daysLeft)).toEqual([5]);
+    expect(
+      withoutThreeDay.filter((r) => r.kind === "return").map((r) => r.daysLeft)
+    ).toEqual([5]);
 
     // Deselecting every day ([]) produces zero return reminders
     const noneSelected = getUpcomingReminders(

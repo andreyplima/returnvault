@@ -37,11 +37,17 @@ Return ONLY valid JSON with this exact shape:
       "price": number,
       "quantity": number,
       "suggestedWarrantyMonths": number,
-      "warrantyReason": "string"
+      "warrantyReason": "string",
+      "brand": "string",
+      "serialNumber": "string",
+      "registrationNeeded": "yes|no|unknown",
+      "registrationUrl": "string"
     }
   ]
 }
-Use realistic retailer policies (Apple 14d, Best Buy 15d, Amazon/Target/Home Depot 30d, Costco 90d, REI 365d) and standard manufacturer warranties (electronics 12m, appliances/tools 24-36m, apparel 0-6m).`;
+Use realistic retailer policies (Apple 14d, Best Buy 15d, Amazon/Target/Home Depot 30d, Costco 90d, REI 365d) and standard manufacturer warranties (electronics 12m, appliances/tools 24-36m, apparel 0-6m).
+For each item, set "brand" to the manufacturer if visible. Set "serialNumber" only if a serial or model number is printed, otherwise "".
+Set "registrationNeeded" to "yes" only if the receipt or email mentions product registration, otherwise "unknown" (use "no" only for items that clearly have no warranty, such as groceries). Never guess a registration URL: always return "registrationUrl": "" and let the app look it up.`;
 
 function mapImageFormat(mimeType?: string | null): "png" | "jpeg" | "webp" | "gif" {
   const lower = (mimeType ?? "").toLowerCase();

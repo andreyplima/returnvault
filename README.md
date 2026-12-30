@@ -10,7 +10,8 @@ Snap a receipt photo or paste an order confirmation email. ReturnVault extracts 
 2. **Permanent Unfaded Receipt Vault**: Thermal store receipts fade within months. ReturnVault archives private, owner-scoped receipt copies in **Amazon S3 (Amplify Storage)** with a zoomable lightbox viewer and one-click download.
 3. **Returnable Balance Ledger & Countdown Dashboard**: Shows **`$X` still returnable today**, closing-soon risk within 7 days, active warranty totals, vaulted receipt counts, per-item color-coded return countdown bars, and warranty end dates.
 4. **Return Deadline Reminders (Amazon SES + In-App)**: In-app alerts for approaching return windows and expiring warranties, plus a daily EventBridge-scheduled **Amazon SES** Lambda reminder function and on-demand email dispatch/preview.
-5. **One-Click AI Claim & Return Letter Generator**: Generates concise, ready-to-send **Return Request**, **Warranty Claim**, or **Courtesy Late-Return Exception** emails quoting exact order numbers, purchase dates, item amounts, and policy deadlines. Copy to clipboard, open in your mail client (`mailto:`), or download as `.txt`.
+5. **Warranty Registration Helper**: Many products ask you to register them for the warranty, and it is easy to forget. Each purchase tracks whether registration is needed (yes / no / unknown), an optional registration deadline, the registration page, the status (not started / registered / not needed), the registered-on date, and the model/serial number. The dashboard shows a **Register warranties** count and filter. Opening a receipt shows a **Register warranty** card with the deadline countdown, an **Open registration page** button (a verified official brand page from a curated table, or a "Search registration page" web search when no verified page is known), and a **Copy details** panel with one-tap copy for owner name, email, product, model/serial number, store, purchase date, price, and order number, plus **Copy all** and a link to the receipt image. **Mark as registered** stores the date; **Not needed** hides the item from the list. Registration reminders appear in-app and in the scheduled Amazon SES emails: the same lead days before a saved deadline, or 3 days after purchase and then weekly up to 4 times when no deadline is saved. The brand table works without Amazon Bedrock; when Bedrock is available, receipt extraction can also flag registration. Some brands require or recommend registration; requirements vary, so always check the brand's page.
+6. **One-Click AI Claim & Return Letter Generator**: Generates concise, ready-to-send **Return Request**, **Warranty Claim**, or **Courtesy Late-Return Exception** emails quoting exact order numbers, purchase dates, item amounts, and policy deadlines. Copy to clipboard, open in your mail client (`mailto:`), or download as `.txt`.
 
 ## Screenshots
 
@@ -25,6 +26,10 @@ Snap a receipt photo or paste an order confirmation email. ReturnVault extracts 
 | One-Click Claim Letter | Deadline Reminders & Amazon SES Preview |
 | --- | --- |
 | ![Claim Letter Generator](docs/screenshots/claim-letter.png) | ![Reminders & SES Email Log](docs/screenshots/reminders-ses.png) |
+
+| Warranty Registration Helper (Dashboard) | Register Warranty Card (Mobile `390×844`) |
+| --- | --- |
+| ![Register warranties count and filter on the dashboard](docs/screenshots/registration-dashboard-desktop.png) | ![Register warranty card with copy details](docs/screenshots/registration-card-mobile.png) |
 
 ## AWS Amplify Gen 2 Architecture (Free-Tier Friendly)
 
@@ -51,6 +56,7 @@ Open [http://localhost:3000](http://localhost:3000).
 
 In default **local mode** (`NEXT_PUBLIC_BACKEND_MODE=local`):
 - Pre-loads **6 synthetic fake demo receipts** (zero real personal data) with live relative countdowns (2 days left critical, 5 days left urgent, 16 days left safe, 66 days left safe, closed-return active warranty, and returned).
+- Demo registration states: Sony headphones need registration (due in 3 days), Breville espresso machine is registered, Apple Watch is marked not needed, and the DeWalt drill needs registration with no deadline saved.
 - Includes one-click **"Try sample Target receipt"** (photo scan extraction) and **"Paste sample Amazon email"** (email extraction) inside **Add receipt**.
 - Stores edits and uploaded receipts in browser `localStorage` and generates full Amazon SES email previews locally without touching any AWS account.
 

@@ -2,7 +2,11 @@ export type ItemStatus = "ACTIVE" | "RETURNED" | "KEPT" | "CLAIMED";
 
 export type ReceiptSourceType = "photo" | "email";
 
-export type FilterTab = "all" | "returnable" | "urgent" | "warranty" | "closed";
+export type FilterTab = "all" | "returnable" | "urgent" | "warranty" | "register" | "closed";
+
+export type RegistrationNeeded = "yes" | "no" | "unknown";
+
+export type RegistrationStatus = "not_started" | "registered" | "not_needed";
 
 export type ClaimType = "return" | "warranty" | "exception";
 
@@ -26,6 +30,13 @@ export interface TrackedItem {
   receiptFileName: string | null;
   notes: string;
   createdAt: string;
+  // Warranty registration helper (optional so older records keep working)
+  serialNumber?: string | null;
+  registrationNeeded?: RegistrationNeeded | null;
+  registrationDeadline?: string | null; // YYYY-MM-DD
+  registrationUrl?: string | null;
+  registrationStatus?: RegistrationStatus | null;
+  registeredOn?: string | null; // YYYY-MM-DD
 }
 
 export interface ExtractedLineItem {
@@ -35,6 +46,9 @@ export interface ExtractedLineItem {
   quantity: number;
   suggestedWarrantyMonths: number;
   warrantyReason: string;
+  registrationNeeded?: RegistrationNeeded;
+  registrationUrl?: string | null;
+  serialNumber?: string | null;
 }
 
 export interface ExtractedReceipt {
@@ -73,7 +87,7 @@ export interface ReminderLogEntry {
 export interface UpcomingReminder {
   id: string;
   item: TrackedItem;
-  kind: "return" | "warranty";
+  kind: "return" | "warranty" | "registration";
   daysLeft: number;
   deadlineDate: string;
   urgency: "critical" | "urgent" | "info";

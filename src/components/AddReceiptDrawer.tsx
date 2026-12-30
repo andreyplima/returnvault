@@ -17,7 +17,9 @@ import {
   SAMPLE_RECEIPT_PHOTO_NAME,
   SAMPLE_RECEIPT_PHOTO_PATH,
 } from "@/lib/sample-data";
+import { suggestRegistrationForNewItem } from "@/lib/registration";
 import type {
+  ExtractedLineItem,
   ExtractedReceipt,
   ReceiptSourceType,
   TrackedItem,
@@ -31,6 +33,9 @@ interface EditableDraftItem {
   quantity: string;
   warrantyMonths: string;
   warrantyReason: string;
+  serialNumber: string;
+  registrationNeeded?: ExtractedLineItem["registrationNeeded"];
+  registrationUrl?: string | null;
 }
 
 interface AddReceiptDrawerProps {
@@ -104,6 +109,7 @@ export function AddReceiptDrawer({
           quantity: String(editingItem.quantity),
           warrantyMonths: String(editingItem.warrantyMonths),
           warrantyReason: "",
+          serialNumber: editingItem.serialNumber ?? "",
         },
       ]);
     } else {
@@ -147,6 +153,9 @@ export function AddReceiptDrawer({
         quantity: String(item.quantity || 1),
         warrantyMonths: String(item.suggestedWarrantyMonths ?? 12),
         warrantyReason: item.warrantyReason || "",
+        serialNumber: item.serialNumber ?? "",
+        registrationNeeded: item.registrationNeeded,
+        registrationUrl: item.registrationUrl ?? null,
       }))
     );
   };
@@ -282,7 +291,34 @@ export function AddReceiptDrawer({
         Number.parseInt(row.warrantyMonths, 10) || 0
       );
 
+      const suggestion = suggestRegistrationForNewItem(
+        row.itemName.trim(),
+        storeName.trim()
+      );
+      const registration =
+        editingItem && validRows.length === 1
+          ? {
+              serialNumber: row.serialNumber.trim() || null,
+              registrationNeeded: editingItem.registrationNeeded ?? null,
+              registrationDeadline: editingItem.registrationDeadline ?? null,
+              registrationUrl:
+                editingItem.registrationUrl ?? suggestion.registrationUrl,
+              registrationStatus: editingItem.registrationStatus ?? null,
+              registeredOn: editingItem.registeredOn ?? null,
+            }
+          : {
+              serialNumber: row.serialNumber.trim() || null,
+              registrationNeeded:
+                row.registrationNeeded ?? suggestion.registrationNeeded,
+              registrationDeadline: null,
+              registrationUrl:
+                row.registrationUrl ?? suggestion.registrationUrl,
+              registrationStatus: "not_started" as const,
+              registeredOn: null,
+            };
+
       return {
+        ...registration,
         id: editingItem ? editingItem.id : `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         storeName: storeName.trim(),
         orderNumber: orderNumber.trim(),
@@ -531,6 +567,7 @@ export function AddReceiptDrawer({
                         price: "",
                         quantity: "1",
                         warrantyMonths: "12",
+                        serialNumber: "",
                         warrantyReason: "",
                       },
                     ])
@@ -636,6 +673,7 @@ export function AddReceiptDrawer({
                               price: "",
                               quantity: "1",
                               warrantyMonths: "12",
+                        serialNumber: "",
                               warrantyReason: "",
                             },
                           ])
@@ -781,6 +819,27 @@ export function AddReceiptDrawer({
                                 className="w-full rounded border border-[#E2E5E0] bg-white px-2.5 py-1.5 text-[14px] text-[#12191C] tabular focus:border-[#0F766E] focus:outline-none"
                               />
                             </div>
+                          </div>
+
+                          <div>
+                            <label className="mb-1 block text-[13px] text-[#5E6B73]">
+                              Model / serial number (optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={row.serialNumber}
+                              onChange={(e) =>
+                                setDraftItems((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? { ...r, serialNumber: e.target.value }
+                                      : r
+                                  )
+                                )
+                              }
+                              placeholder="Needed by most brand registration forms"
+                              className="w-full rounded border border-[#E2E5E0] bg-white px-2.5 py-1.5 text-[14px] text-[#12191C] focus:border-[#0F766E] focus:outline-none"
+                            />
                           </div>
 
                           <p className="text-[13px] text-[#5E6B73] tabular">

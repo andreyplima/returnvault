@@ -10,6 +10,7 @@ import {
 } from "@/lib/dates";
 import { type CloudConnectionState } from "@/lib/data-adapter";
 import type { TrackedItem } from "@/lib/types";
+import { RegistrationCard, type RegistrationPatch } from "./RegistrationCard";
 
 interface ReceiptVaultModalProps {
   item: TrackedItem | null;
@@ -17,6 +18,12 @@ interface ReceiptVaultModalProps {
   cloudState?: CloudConnectionState;
   onClose: () => void;
   onOpenClaim: (item: TrackedItem) => void;
+  ownerName?: string;
+  ownerEmail?: string;
+  onUpdateRegistration?: (
+    item: TrackedItem,
+    patch: RegistrationPatch
+  ) => Promise<boolean> | boolean;
 }
 
 export function ReceiptVaultModal({
@@ -25,6 +32,9 @@ export function ReceiptVaultModal({
   cloudState = "local",
   onClose,
   onOpenClaim,
+  ownerName = "",
+  ownerEmail = "",
+  onUpdateRegistration,
 }: ReceiptVaultModalProps) {
   const [zoomed, setZoomed] = useState(false);
 
@@ -208,6 +218,16 @@ export function ReceiptVaultModal({
                     </div>
                   )}
                 </dl>
+
+                {onUpdateRegistration && (
+                  <RegistrationCard
+                    item={item}
+                    referenceDate={referenceDate}
+                    ownerName={ownerName}
+                    ownerEmail={ownerEmail}
+                    onUpdate={onUpdateRegistration}
+                  />
+                )}
 
                 <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-[#E2E5E0] pt-4">
                   <button

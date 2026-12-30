@@ -13,7 +13,7 @@ import {
 import { SESClient, SendEmailCommand } from "@aws-sdk/client-ses";
 
 export interface SendReminderArguments {
-  kind?: "return" | "warranty" | string | null;
+  kind?: "return" | "warranty" | "registration" | string | null;
   itemName: string;
   storeName: string;
   price: number;
@@ -73,7 +73,7 @@ function diffUtcDays(fromIso: string, toIso: string): number {
 }
 
 export function buildReminderEmailText(params: {
-  kind: "return" | "warranty";
+  kind: "return" | "warranty" | "registration";
   itemName: string;
   storeName: string;
   price: number;
@@ -83,7 +83,14 @@ export function buildReminderEmailText(params: {
   appUrl: string;
 }): { subject: string; textBody: string } {
   const isWarranty = params.kind === "warranty";
-  const urgencyLabel = isWarranty
+  const isRegistration = params.kind === "registration";
+  const urgencyLabel = isRegistration
+    ? params.daysLeft <= 0
+      ? "Warranty registration reminder"
+      : params.daysLeft === 1
+        ? "1 day left to register warranty"
+        : `${params.daysLeft} days left to register warranty`
+    : isWarranty
     ? params.daysLeft <= 0
       ? "Warranty coverage ends today"
       : params.daysLeft === 1
@@ -97,19 +104,25 @@ export function buildReminderEmailText(params: {
 
   const subject = `[ReturnVault] ${urgencyLabel}: ${params.itemName} ($${params.price.toFixed(2)})`;
   const textBody = [
-    isWarranty
-      ? "Warranty expiration reminder from ReturnVault"
-      : "Return deadline reminder from ReturnVault",
+    isRegistration
+      ? "Warranty registration reminder from ReturnVault"
+      : isWarranty
+        ? "Warranty expiration reminder from ReturnVault"
+        : "Return deadline reminder from ReturnVault",
     "",
     `Item: ${params.itemName}`,
     `Store: ${params.storeName}`,
     `Purchase value: $${params.price.toFixed(2)}`,
     params.orderNumber ? `Order #: ${params.orderNumber}` : null,
-    `${isWarranty ? "Warranty end date" : "Return deadline"}: ${params.deadlineDate} (${urgencyLabel})`,
+    isRegistration && params.daysLeft <= 0
+      ? `Reminder date: ${params.deadlineDate} (${urgencyLabel})`
+      : `${isRegistration ? "Registration deadline" : isWarranty ? "Warranty end date" : "Return deadline"}: ${params.deadlineDate} (${urgencyLabel})`,
     "",
-    isWarranty
-      ? "Open ReturnVault to review your purchase details or draft a warranty inquiry:"
-      : "Open ReturnVault to review your purchase details or draft a return request:",
+    isRegistration
+      ? "Some brands require or recommend registration. Open ReturnVault, use Register warranty to copy your purchase details, and mark it registered when done:"
+      : isWarranty
+        ? "Open ReturnVault to review your purchase details or draft a warranty inquiry:"
+        : "Open ReturnVault to review your purchase details or draft a return request:",
     params.appUrl,
   ]
     .filter((line): line is string => line !== null)
@@ -223,8 +236,12 @@ export async function runReminderHandler(
       );
     }
 
-    const kind: "return" | "warranty" =
-      event.arguments.kind === "warranty" ? "warranty" : "return";
+    const kind: "return" | "warranty" | "registration" =
+      event.arguments.kind === "warranty"
+        ? "warranty"
+        : event.arguments.kind === "registration"
+          ? "registration"
+          : "return";
     const { subject, textBody } = buildReminderEmailText({
       kind,
       itemName: event.arguments.itemName,
@@ -328,7 +345,7 @@ export async function runReminderHandler(
     const sentMarkers = readStrList(row.reminderSentDates);
 
     const candidates: {
-      kind: "return" | "warranty";
+      kind: "return" | "warranty" | "registration";
       deadline: string;
       daysLeft: number;
       marker: string;
@@ -357,6 +374,38 @@ export async function runReminderHandler(
           daysLeft: wDays,
           marker: `warranty:${warrantyEndDate}:${today}`,
         });
+      }
+    }
+
+    // Warranty registration reminders: only items marked as needing registration
+    // that are not yet registered (or marked not needed).
+    const registrationNeeded = readStr(row.registrationNeeded);
+    const registrationStatus = readStr(row.registrationStatus) || "not_started";
+    const registrationDeadline = readStr(row.registrationDeadline);
+    const purchaseDate = readStr(row.purchaseDate);
+    if (registrationNeeded === "yes" && registrationStatus === "not_started") {
+      if (registrationDeadline) {
+        const gDays = diffUtcDays(today, registrationDeadline);
+        if (gDays >= 0 && pref.leadDays.includes(gDays)) {
+          candidates.push({
+            kind: "registration",
+            deadline: registrationDeadline,
+            daysLeft: gDays,
+            marker: `registration:${registrationDeadline}:${today}`,
+          });
+        }
+      } else if (purchaseDate) {
+        // No deadline saved: 3 days after purchase, then weekly, up to 4 times.
+        const since = diffUtcDays(purchaseDate, today);
+        const occurrence = [3, 10, 17, 24].indexOf(since);
+        if (occurrence >= 0) {
+          candidates.push({
+            kind: "registration",
+            deadline: today,
+            daysLeft: 0,
+            marker: `registration:nodl:${occurrence + 1}:${today}`,
+          });
+        }
       }
     }
 

@@ -43,6 +43,13 @@ const schema = a.schema({
       receiptImagePath: a.string(),
       reminderSentDates: a.string().array(),
       notes: a.string(),
+      // Warranty registration helper (all optional; older records stay valid)
+      serialNumber: a.string(),
+      registrationNeeded: a.string(),
+      registrationDeadline: a.date(),
+      registrationUrl: a.string(),
+      registrationStatus: a.string(),
+      registeredOn: a.date(),
     })
     .authorization((allow) => [allow.owner()]),
 

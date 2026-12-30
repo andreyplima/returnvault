@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { formatCurrency, formatShortDate } from "@/lib/dates";
 
 interface SendReminderBody {
-  kind?: "return" | "warranty";
+  kind?: "return" | "warranty" | "registration";
   recipientEmail: string;
   itemId: string;
   itemName: string;
@@ -41,7 +41,14 @@ export async function POST(request: Request) {
     }
 
     const isWarranty = body.kind === "warranty";
-    const urgency = isWarranty
+    const isRegistration = body.kind === "registration";
+    const urgency = isRegistration
+      ? body.daysLeft <= 0
+        ? "Warranty registration reminder"
+        : body.daysLeft === 1
+          ? "1 day left to register warranty"
+          : `${body.daysLeft} days left to register warranty`
+      : isWarranty
       ? body.daysLeft <= 0
         ? "Warranty coverage ends today"
         : body.daysLeft === 1
@@ -55,15 +62,23 @@ export async function POST(request: Request) {
 
     const subject = `ReturnVault reminder: ${urgency} (${body.itemName})`;
     const textBody = [
-      isWarranty ? `Warranty expiration reminder` : `Return deadline reminder`,
+      isRegistration
+        ? `Warranty registration reminder`
+        : isWarranty
+          ? `Warranty expiration reminder`
+          : `Return deadline reminder`,
       ``,
       `Item: ${body.itemName}`,
       `Store: ${body.storeName}`,
       `Purchase value: ${formatCurrency(body.price)}`,
       body.orderNumber ? `Order #: ${body.orderNumber}` : null,
-      `${isWarranty ? "Warranty end date" : "Return deadline"}: ${formatShortDate(body.returnDeadline)} (${urgency})`,
+      isRegistration && body.daysLeft <= 0
+        ? `Reminder date: ${formatShortDate(body.returnDeadline)} (${urgency})`
+        : `${isRegistration ? "Registration deadline" : isWarranty ? "Warranty end date" : "Return deadline"}: ${formatShortDate(body.returnDeadline)} (${urgency})`,
       ``,
-      isWarranty
+      isRegistration
+        ? `Some brands require or recommend registration. Open ReturnVault, use Register warranty to copy your purchase details, and mark it registered when done.`
+        : isWarranty
         ? `Your archived receipt copy and one-click warranty letter are ready in ReturnVault.`
         : `Your unfaded receipt copy and one-click return letter are ready in ReturnVault.`,
     ]

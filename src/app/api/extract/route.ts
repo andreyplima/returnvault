@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   parseOrderEmailLocally,
   parseReceiptPhotoLocally,
+  withRegistrationSuggestions,
 } from "@/lib/extractor";
 
 interface ExtractRequestBody {
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
           )
         : parseOrderEmailLocally(body.emailText ?? "");
 
-    return NextResponse.json(result);
+    return NextResponse.json(withRegistrationSuggestions(result));
   } catch {
     return NextResponse.json(
       { error: "Unable to parse receipt payload." },

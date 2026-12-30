@@ -9,6 +9,8 @@ import type {
   ExtractedReceipt,
   ReminderLogEntry,
   ReminderPreference,
+  RegistrationNeeded,
+  RegistrationStatus,
   TrackedItem,
 } from "./types";
 
@@ -87,10 +89,73 @@ export function loadLocalItems(
       return seeded;
     }
     const parsed = JSON.parse(raw) as TrackedItem[];
-    return Array.isArray(parsed) ? parsed : buildDemoItems();
+    return Array.isArray(parsed)
+      ? upgradeDemoRegistrationStates(parsed)
+      : buildDemoItems();
   } catch {
     return buildDemoItems();
   }
+}
+
+/**
+ * Demo receipts saved before the warranty registration helper existed have no
+ * registration fields. Fill them from the current demo seed so the demo shows
+ * registration states. User receipts and demo receipts the user already touched
+ * (any registration field set) are left alone.
+ */
+export function upgradeDemoRegistrationStates(
+  items: TrackedItem[]
+): TrackedItem[] {
+  const seeds = new Map(buildDemoItems().map((d) => [d.id, d]));
+  return items.map((item) => {
+    const seed = seeds.get(item.id);
+    if (!seed || !item.id.startsWith("demo-")) return item;
+    const touched =
+      item.registrationNeeded != null ||
+      item.registrationStatus != null ||
+      item.registrationDeadline != null ||
+      item.serialNumber != null;
+    if (touched) return item;
+    return {
+      ...item,
+      serialNumber: seed.serialNumber ?? null,
+      registrationNeeded: seed.registrationNeeded ?? null,
+      registrationDeadline: seed.registrationDeadline ?? null,
+      registrationUrl: seed.registrationUrl ?? null,
+      registrationStatus: seed.registrationStatus ?? null,
+      registeredOn: seed.registeredOn ?? null,
+    };
+  });
+}
+
+const NEEDED_VALUES: RegistrationNeeded[] = ["yes", "no", "unknown"];
+const REG_STATUS_VALUES: RegistrationStatus[] = [
+  "not_started",
+  "registered",
+  "not_needed",
+];
+
+function asNeeded(value: unknown): RegistrationNeeded | null {
+  return NEEDED_VALUES.includes(value as RegistrationNeeded)
+    ? (value as RegistrationNeeded)
+    : null;
+}
+
+function asRegStatus(value: unknown): RegistrationStatus | null {
+  return REG_STATUS_VALUES.includes(value as RegistrationStatus)
+    ? (value as RegistrationStatus)
+    : null;
+}
+
+function registrationFieldsForCloud(item: TrackedItem) {
+  return {
+    serialNumber: item.serialNumber || null,
+    registrationNeeded: item.registrationNeeded ?? null,
+    registrationDeadline: item.registrationDeadline || null,
+    registrationUrl: item.registrationUrl || null,
+    registrationStatus: item.registrationStatus ?? null,
+    registeredOn: item.registeredOn || null,
+  };
 }
 
 export function saveLocalItems(
@@ -249,6 +314,12 @@ export async function loadAmplifyCloudItems(): Promise<TrackedItem[]> {
         : null,
       notes: row.notes ?? "",
       createdAt: row.createdAt,
+      serialNumber: row.serialNumber ?? null,
+      registrationNeeded: asNeeded(row.registrationNeeded),
+      registrationDeadline: row.registrationDeadline ?? null,
+      registrationUrl: row.registrationUrl ?? null,
+      registrationStatus: asRegStatus(row.registrationStatus),
+      registeredOn: row.registeredOn ?? null,
     });
   }
   return out;
@@ -439,6 +510,7 @@ export async function saveItemsToAmplifyCloud(
           status: item.status,
           ...(uploadedS3Path ? { receiptImagePath: uploadedS3Path } : {}),
           notes: item.notes || null,
+          ...registrationFieldsForCloud(item),
         });
         if (!upd.data) throw new Error("Amplify Data update failed.");
         savedOut.push({
@@ -466,6 +538,7 @@ export async function saveItemsToAmplifyCloud(
           status: item.status,
           receiptImagePath: uploadedS3Path ?? null,
           notes: item.notes || null,
+          ...registrationFieldsForCloud(item),
         });
         if (!created.data) throw new Error("Amplify Data create failed.");
         createdIds.push(created.data.id);
@@ -497,6 +570,19 @@ export async function updateAmplifyItemStatus(
   const client = getAmplifyDataClient();
   const res = await client.models.TrackedItem.update({ id, status });
   if (!res.data) throw new Error("Failed to update item status in Amplify Data.");
+}
+
+export async function updateAmplifyItemRegistration(
+  item: TrackedItem
+): Promise<void> {
+  const client = getAmplifyDataClient();
+  const res = await client.models.TrackedItem.update({
+    id: item.id,
+    ...registrationFieldsForCloud(item),
+  });
+  if (!res.data) {
+    throw new Error("Failed to update registration details in Amplify Data.");
+  }
 }
 
 export async function deleteAmplifyItem(
@@ -536,8 +622,9 @@ export async function invokeAmplifyExtract(params: {
     typeof res.data === "string"
       ? (JSON.parse(res.data) as ExtractedReceipt)
       : (res.data as unknown as ExtractedReceipt);
+  const { withRegistrationSuggestions } = await import("./extractor");
   return {
-    ...parsed,
+    ...withRegistrationSuggestions(parsed),
     extractionEngine: "bedrock",
     confidenceNote:
       "Extracted by Amazon Bedrock via Cognito-authenticated Amplify AppSync. Review fields before saving.",
@@ -582,7 +669,7 @@ export async function invokeAmplifyDraftClaim(params: {
 }
 
 export async function invokeAmplifySendReminder(params: {
-  kind: "return" | "warranty";
+  kind: "return" | "warranty" | "registration";
   itemId: string;
   itemName: string;
   storeName: string;
