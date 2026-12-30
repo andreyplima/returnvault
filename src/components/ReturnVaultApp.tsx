@@ -52,6 +52,7 @@ import type {
   TrackedItem,
 } from "@/lib/types";
 import { AddReceiptDrawer } from "./AddReceiptDrawer";
+import { InstallHint } from "./InstallHint";
 import { ClaimLetterDrawer } from "./ClaimLetterDrawer";
 import { ReceiptVaultModal } from "./ReceiptVaultModal";
 import { RemindersDrawer } from "./RemindersDrawer";
@@ -485,7 +486,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
   return (
     <div className="min-h-screen bg-[#F5F6F4] text-[#12191C]">
       {/* Single-line sticky navigation bar */}
-      <header className="sticky top-0 z-30 h-16 border-b border-[#E2E5E0] bg-white">
+      <header className="app-header sticky top-0 z-30 border-b border-[#E2E5E0] bg-white">
         <div className="mx-auto flex h-full max-w-[1140px] items-center justify-between gap-2 px-3.5 sm:gap-4 sm:px-6">
           <div className="flex shrink-0 items-center gap-2">
             <span
@@ -541,7 +542,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
       </header>
 
       {/* Main ledger content: opens straight into live data */}
-      <main className="mx-auto max-w-[1140px] px-4 py-6 sm:px-6 sm:py-8">
+      <main className="app-main mx-auto max-w-[1140px] px-4 py-6 sm:px-6 sm:py-8">
         <h1 className="sr-only">ReturnVault return window and warranty ledger</h1>
 
         {/* Primary Returnable Balance Ledger Strip */}
@@ -678,15 +679,17 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
           </span>
         </button>
 
+        <InstallHint />
+
         {/* Filter & Search bar */}
         <section
           aria-label="Filter purchases"
-          className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          className="mt-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between"
         >
           <div
             role="tablist"
             aria-label="Filter items by status"
-            className="inline-flex w-full overflow-x-auto rounded bg-[#ECEEEB] p-1 sm:w-auto"
+            className="grid w-full grid-cols-3 gap-1 rounded bg-[#ECEEEB] p-1 md:inline-flex md:w-auto md:gap-0"
           >
             {FILTER_TABS.map((tab) => {
               const active = activeTab === tab.id;
@@ -697,13 +700,20 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`btn-interactive flex-1 whitespace-nowrap rounded px-3 py-1.5 text-[14px] font-medium sm:flex-initial ${
+                  className={`btn-interactive min-h-10 min-w-0 whitespace-nowrap rounded px-1.5 py-1.5 text-center text-[13px] font-medium md:min-h-0 md:flex-initial md:px-2.5 md:text-[14px] lg:px-3 ${
                     active
                       ? "bg-white text-[#0F766E] ring-1 ring-[#E2E5E0]"
                       : "text-[#47545C]"
                   }`}
                 >
-                  {tab.label}
+                  {tab.id === "register" ? (
+                    <>
+                      <span className="md:hidden">Register</span>
+                      <span className="hidden md:inline">{tab.label}</span>
+                    </>
+                  ) : (
+                    tab.label
+                  )}
                   {tab.id === "register" && pendingRegistrationCount > 0 && (
                     <span className="ml-1.5 inline-flex min-w-[18px] items-center justify-center rounded bg-[#FEF3C7] px-1 text-[12px] font-semibold text-[#B45309] tabular">
                       {pendingRegistrationCount}
@@ -714,7 +724,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
             })}
           </div>
 
-          <div className="relative w-full sm:w-72">
+          <div className="relative w-full md:w-72">
             <Search
               aria-hidden="true"
               className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5E6B73]"
@@ -1023,7 +1033,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
       <div
         role="status"
         aria-live="polite"
-        className={`pointer-events-none fixed bottom-5 left-5 z-50 rounded border border-[#12191C]/10 bg-[#12191C] px-4 py-2.5 text-[14px] font-medium text-white transition-[opacity,transform] duration-200 ease-out ${
+        className={`app-toast pointer-events-none fixed z-50 rounded border border-[#12191C]/10 bg-[#12191C] px-4 py-2.5 text-[14px] font-medium text-white transition-[opacity,transform] duration-200 ease-out ${
           toastMessage
             ? "translate-y-0 opacity-100"
             : "translate-y-2 opacity-0"
