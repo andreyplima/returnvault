@@ -1,0 +1,930 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Bell,
+  Check,
+  FileText,
+  Pencil,
+  Plus,
+  Receipt,
+  RotateCcw,
+  Search,
+  Settings,
+  Trash2,
+} from "lucide-react";
+import {
+  computeMetrics,
+  filterItems,
+  formatCurrency,
+  formatShortDate,
+  getReturnCountdown,
+  getUpcomingReminders,
+  getWarrantyStatus,
+  todayIso,
+} from "@/lib/dates";
+import {
+  type CloudConnectionState,
+  deleteAmplifyItem,
+  detectCloudConnectionState,
+  loadAmplifyCloudItems,
+  loadAmplifyCloudLogs,
+  loadAmplifyCloudPrefs,
+  loadLocalItems,
+  loadLocalLogs,
+  loadLocalPrefs,
+  resetDemoSamplesOnly,
+  saveAmplifyCloudPrefs,
+  saveItemsToAmplifyCloud,
+  saveLocalItems,
+  saveLocalLogs,
+  saveLocalPrefs,
+  updateAmplifyItemStatus,
+} from "@/lib/data-adapter";
+import { buildDemoItems, DEFAULT_REMINDER_PREFS } from "@/lib/sample-data";
+import type {
+  FilterTab,
+  ReminderLogEntry,
+  ReminderPreference,
+  TrackedItem,
+} from "@/lib/types";
+import { AddReceiptDrawer } from "./AddReceiptDrawer";
+import { ClaimLetterDrawer } from "./ClaimLetterDrawer";
+import { ReceiptVaultModal } from "./ReceiptVaultModal";
+import { RemindersDrawer } from "./RemindersDrawer";
+import { SettingsDrawer } from "./SettingsDrawer";
+
+interface ReturnVaultAppProps {
+  initialReferenceDate: string;
+}
+
+const FILTER_TABS: { id: FilterTab; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "returnable", label: "Returnable" },
+  { id: "urgent", label: "Urgent" },
+  { id: "warranty", label: "Warranty" },
+  { id: "closed", label: "Closed" },
+];
+
+export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
+  // Initialize with deterministic demo items so SSR and first paint match with zero CLS
+  const [items, setItems] = useState<TrackedItem[]>(() =>
+    buildDemoItems(initialReferenceDate)
+  );
+  const [prefs, setPrefs] = useState<ReminderPreference>(DEFAULT_REMINDER_PREFS);
+  const [logs, setLogs] = useState<ReminderLogEntry[]>([]);
+  const [customerName, setCustomerName] = useState("Jordan Demo");
+
+  const [activeTab, setActiveTab] = useState<FilterTab>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Drawers & modals
+  const [addOpen, setAddOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<TrackedItem | null>(null);
+  const [vaultItem, setVaultItem] = useState<TrackedItem | null>(null);
+  const [claimItem, setClaimItem] = useState<TrackedItem | null>(null);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [referenceDate, setReferenceDate] = useState(initialReferenceDate);
+  const [cloudState, setCloudState] = useState<CloudConnectionState>("local");
+  const [cloudEmail, setCloudEmail] = useState("");
+  const [cloudPrefId, setCloudPrefId] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const authSeqRef = useRef(0);
+  const lastOwnerKeyRef = useRef<string>("init");
+  const latestPrefsRef = useRef<ReminderPreference>(prefs);
+  latestPrefsRef.current = prefs;
+
+  const showToast = (message: string) => {
+    setToastMessage(message);
+    window.setTimeout(() => {
+      setToastMessage((prev) => (prev === message ? null : prev));
+    }, 3200);
+  };
+
+  const syncDataStore = async () => {
+    const seq = ++authSeqRef.current;
+    const conn = await detectCloudConnectionState();
+    if (seq !== authSeqRef.current) return;
+
+    const ownerKey = `${conn.state}:${conn.email}`;
+    if (lastOwnerKeyRef.current !== "init" && lastOwnerKeyRef.current !== ownerKey) {
+      // Clear ALL account-specific drawers, queries, selections, and signer name on any account/auth switch
+      setEditingItem(null);
+      setVaultItem(null);
+      setClaimItem(null);
+      setAddOpen(false);
+      setRemindersOpen(false);
+      setSettingsOpen(false);
+      setSearchQuery("");
+      setActiveTab("all");
+      setCustomerName(conn.state === "local" ? "Jordan Demo" : "Customer");
+    }
+    lastOwnerKeyRef.current = ownerKey;
+
+    setCloudState(conn.state);
+    setCloudEmail(conn.email);
+    if (conn.state === "connected") {
+      try {
+        const [cloudRows, cloudPrefRes, cloudLogRows] = await Promise.all([
+          loadAmplifyCloudItems(),
+          loadAmplifyCloudPrefs(conn.email),
+          loadAmplifyCloudLogs(),
+        ]);
+        if (seq !== authSeqRef.current) return;
+        setItems(cloudRows);
+        setCloudPrefId(cloudPrefRes.id);
+        setPrefs(cloudPrefRes.prefs);
+        setLogs(cloudLogRows);
+      } catch {
+        if (seq !== authSeqRef.current) return;
+        // Never fall back to shared localStorage while authenticated in cloud mode
+        setItems([]);
+        setLogs([]);
+        setPrefs({ ...DEFAULT_REMINDER_PREFS, email: conn.email });
+        showToast("Could not load Amplify Data records.");
+      }
+      return;
+    }
+    if (conn.state === "signed_out" || conn.state === "unconfigured") {
+      // Keep cloud mode isolated from local sandbox storage
+      setCloudPrefId(null);
+      setItems([]);
+      setLogs([]);
+      setPrefs(DEFAULT_REMINDER_PREFS);
+      setEditingItem(null);
+      setVaultItem(null);
+      setClaimItem(null);
+      setRemindersOpen(false);
+      setSearchQuery("");
+      setActiveTab("all");
+      setCustomerName("Customer");
+      return;
+    }
+    setItems(loadLocalItems());
+    setPrefs(loadLocalPrefs());
+    setLogs(loadLocalLogs());
+  };
+
+  useEffect(() => {
+    void syncDataStore();
+    const onAmplifyReady = () => {
+      void syncDataStore();
+    };
+    window.addEventListener("returnvault:amplify-ready", onAmplifyReady);
+    return () =>
+      window.removeEventListener("returnvault:amplify-ready", onAmplifyReady);
+  }, []);
+
+  // Keep referenceDate current across midnight rollovers and tab wakeups
+  useEffect(() => {
+    const refreshClock = () => {
+      const current = todayIso();
+      setReferenceDate((prev) => (prev === current ? prev : current));
+    };
+    refreshClock();
+    const timer = window.setInterval(refreshClock, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === "visible") refreshClock();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+
+  const metrics = useMemo(
+    () => computeMetrics(items, referenceDate),
+    [items, referenceDate]
+  );
+
+  const filteredItems = useMemo(
+    () => filterItems(items, activeTab, searchQuery, referenceDate),
+    [items, activeTab, searchQuery, referenceDate]
+  );
+
+  const upcomingReminders = useMemo(
+    () => getUpcomingReminders(items, prefs, referenceDate),
+    [items, prefs, referenceDate]
+  );
+
+  const criticalItem = useMemo(
+    () =>
+      upcomingReminders.find((r) => r.kind === "return" && r.daysLeft <= 3) ??
+      null,
+    [upcomingReminders]
+  );
+
+  const handleSaveItems = async (
+    saved: TrackedItem[],
+    isEdit: boolean
+  ): Promise<boolean> => {
+    const seq = authSeqRef.current;
+    if (cloudState === "connected") {
+      try {
+        const persisted = await saveItemsToAmplifyCloud(saved, isEdit);
+        if (seq !== authSeqRef.current) return false;
+        setItems((prev) =>
+          isEdit
+            ? prev.map((item) =>
+                item.id === persisted[0].id ? persisted[0] : item
+              )
+            : [...persisted, ...prev]
+        );
+        showToast(
+          isEdit
+            ? `Updated ${persisted[0].itemName} in Amplify Data.`
+            : `Saved ${persisted.length} item(s) to Amplify S3 & DynamoDB.`
+        );
+        return true;
+      } catch (err) {
+        if (seq !== authSeqRef.current) return false;
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Failed to save purchase to AWS Amplify."
+        );
+        return false;
+      }
+    }
+    if (cloudState !== "local") {
+      showToast("Sign in to Amazon Cognito in Settings before saving.");
+      return false;
+    }
+
+    const candidate = isEdit
+      ? items.map((item) => (item.id === saved[0].id ? saved[0] : item))
+      : [...saved, ...items];
+    const saveRes = saveLocalItems(candidate);
+    if (!saveRes.ok) {
+      showToast(saveRes.error ?? "Storage full — changes were not saved.");
+      return false;
+    }
+    setItems(candidate);
+    showToast(
+      isEdit
+        ? `Updated ${saved[0].itemName}.`
+        : saved.length === 1
+          ? `Saved ${saved[0].itemName} to your vault.`
+          : `Saved ${saved.length} items from ${saved[0].storeName}.`
+    );
+    return true;
+  };
+
+  const handleToggleReturned = async (item: TrackedItem) => {
+    const seq = authSeqRef.current;
+    const nextStatus = item.status === "RETURNED" ? "ACTIVE" : "RETURNED";
+    if (cloudState === "connected") {
+      try {
+        await updateAmplifyItemStatus(
+          item.id,
+          nextStatus as TrackedItem["status"]
+        );
+        if (seq !== authSeqRef.current) return;
+        setItems((prev) =>
+          prev.map((row) =>
+            row.id === item.id
+              ? { ...row, status: nextStatus as TrackedItem["status"] }
+              : row
+          )
+        );
+        showToast(
+          nextStatus === "RETURNED"
+            ? `Marked ${item.itemName} as returned.`
+            : `Restored ${item.itemName} to active tracking.`
+        );
+      } catch (err) {
+        if (seq !== authSeqRef.current) return;
+        showToast(
+          err instanceof Error ? err.message : "Could not update status."
+        );
+      }
+      return;
+    }
+    if (cloudState !== "local") return;
+
+    const candidate = items.map((row) =>
+      row.id === item.id
+        ? { ...row, status: nextStatus as TrackedItem["status"] }
+        : row
+    );
+    const saveRes = saveLocalItems(candidate);
+    if (!saveRes.ok) {
+      showToast(saveRes.error ?? "Could not save status change.");
+      return;
+    }
+    setItems(candidate);
+    showToast(
+      nextStatus === "RETURNED"
+        ? `Marked ${item.itemName} as returned.`
+        : `Restored ${item.itemName} to active tracking.`
+    );
+  };
+
+  const handleDeleteItem = async (item: TrackedItem) => {
+    const seq = authSeqRef.current;
+    if (cloudState === "connected") {
+      try {
+        await deleteAmplifyItem(item, items);
+        if (seq !== authSeqRef.current) return;
+        setItems((prev) => prev.filter((row) => row.id !== item.id));
+        showToast(`Removed ${item.itemName} from Amplify Data & S3.`);
+      } catch (err) {
+        if (seq !== authSeqRef.current) return;
+        showToast(
+          err instanceof Error ? err.message : "Could not delete item."
+        );
+      }
+      return;
+    }
+    if (cloudState !== "local") return;
+
+    const candidate = items.filter((row) => row.id !== item.id);
+    const saveRes = saveLocalItems(candidate);
+    if (!saveRes.ok) {
+      showToast(saveRes.error ?? "Could not persist deletion.");
+      return;
+    }
+    setItems(candidate);
+    showToast(`Removed ${item.itemName}.`);
+  };
+
+  const handleUpdatePrefs = async (
+    nextOrUpdater:
+      | ReminderPreference
+      | ((prev: ReminderPreference) => ReminderPreference)
+  ) => {
+    const seq = authSeqRef.current;
+    const next =
+      typeof nextOrUpdater === "function"
+        ? nextOrUpdater(latestPrefsRef.current)
+        : nextOrUpdater;
+    if (cloudState === "connected") {
+      const optimistic = { ...next, email: cloudEmail };
+      latestPrefsRef.current = optimistic;
+      setPrefs(optimistic);
+      try {
+        const id = await saveAmplifyCloudPrefs(cloudPrefId, cloudEmail, optimistic);
+        if (seq !== authSeqRef.current) return;
+        setCloudPrefId(id);
+      } catch (err) {
+        if (seq !== authSeqRef.current) return;
+        showToast(
+          err instanceof Error
+            ? err.message
+            : "Could not save cloud reminder preferences."
+        );
+      }
+      return;
+    }
+    if (cloudState !== "local") return;
+    const res = saveLocalPrefs(next);
+    if (!res.ok) {
+      showToast(res.error ?? "Could not save reminder preferences.");
+      return;
+    }
+    latestPrefsRef.current = next;
+    setPrefs(next);
+  };
+
+  const handleDismissReminder = (reminderId: string) => {
+    void handleUpdatePrefs((prev) => ({
+      ...prev,
+      dismissedIds: [...prev.dismissedIds, reminderId],
+    }));
+  };
+
+  const handleLogSent = (entry: ReminderLogEntry, originSeq?: number) => {
+    if (originSeq !== undefined && originSeq !== authSeqRef.current) return;
+    if (cloudState === "connected") {
+      setLogs((prev) => [entry, ...prev]);
+    } else if (cloudState === "local") {
+      const candidate = [entry, ...logs];
+      const res = saveLocalLogs(candidate);
+      if (res.ok) {
+        setLogs(candidate);
+      }
+    } else {
+      return;
+    }
+    showToast(
+      entry.status === "SENT"
+        ? `Sent SES reminder to ${entry.recipient}.`
+        : `Prepared SES reminder preview for ${entry.recipient}.`
+    );
+  };
+
+  const handleResetDemo = () => {
+    if (cloudState !== "local") {
+      showToast("Sample demo re-seeding is available only in local sandbox mode.");
+      return;
+    }
+    const persistedLocal = loadLocalItems();
+    const restored = resetDemoSamplesOnly(persistedLocal);
+    if (!restored.ok) {
+      showToast(restored.error ?? "Could not restore sample receipts.");
+      return;
+    }
+    setItems(restored.items);
+    setActiveTab("all");
+    setSearchQuery("");
+    setSettingsOpen(false);
+    showToast("Re-seeded 6 sample demo receipts (your custom receipts were kept).");
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F5F6F4] text-[#12191C]">
+      {/* Single-line sticky navigation bar */}
+      <header className="sticky top-0 z-30 h-16 border-b border-[#E2E5E0] bg-white">
+        <div className="mx-auto flex h-full max-w-[1140px] items-center justify-between gap-2 px-3.5 sm:gap-4 sm:px-6">
+          <div className="flex shrink-0 items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 items-center justify-center rounded bg-[#0F766E] text-white"
+            >
+              <Receipt className="h-4 w-4" />
+            </span>
+            <span className="text-[17px] font-bold tracking-[-0.025em] text-[#12191C] sm:text-[18px]">
+              ReturnVault
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setRemindersOpen(true)}
+              aria-label="Deadline reminders"
+              className="btn-interactive btn-ghost-hover inline-flex h-9 items-center gap-1 rounded px-2 text-[14px] font-medium text-[#47545C] sm:gap-1.5 sm:px-2.5"
+            >
+              <Bell className="h-4 w-4" />
+              <span className="hidden sm:inline">Reminders</span>
+              {prefs.inAppEnabled && upcomingReminders.length > 0 && (
+                <span className="inline-flex min-w-[20px] items-center justify-center rounded bg-[#FFE4E6] px-1.5 py-0.5 text-[13px] font-semibold text-[#BE123C] tabular">
+                  {upcomingReminders.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Settings and AWS Amplify architecture"
+              className="btn-interactive btn-ghost-hover inline-flex h-9 items-center gap-1.5 rounded px-2 text-[14px] font-medium text-[#47545C] sm:px-2.5"
+            >
+              <Settings className="h-4 w-4" />
+              <span className="hidden sm:inline">Settings</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditingItem(null);
+                setAddOpen(true);
+              }}
+              className="btn-interactive btn-primary-hover inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[#0F766E] px-2.5 text-[13px] font-medium text-white sm:gap-1.5 sm:px-3.5 sm:text-[14px]"
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              <span>Add receipt</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main ledger content: opens straight into live data */}
+      <main className="mx-auto max-w-[1140px] px-4 py-6 sm:px-6 sm:py-8">
+        <h1 className="sr-only">ReturnVault return window and warranty ledger</h1>
+
+        {/* Primary Returnable Balance Ledger Strip */}
+        <section
+          aria-label="Returnable balance summary"
+          className="rounded-lg border border-[#E2E5E0] bg-white"
+        >
+          <div className="grid grid-cols-3 divide-y divide-[#E2E5E0] lg:grid-cols-[1.5fr_1fr_1fr_1fr] lg:divide-x lg:divide-y-0">
+            <div className="col-span-3 p-5 sm:p-6 lg:col-span-1">
+              <p className="text-[13px] font-medium text-[#5E6B73]">
+                Still returnable today
+              </p>
+              <p className="mt-1.5 text-[clamp(2rem,3.6vw,2.75rem)] leading-[1.05] font-bold tracking-[-0.035em] text-[#0F766E] tabular">
+                {formatCurrency(metrics.totalReturnableAmount)}
+              </p>
+              <p className="mt-2 text-[14px] text-[#47545C] tabular">
+                {metrics.returnableCount}{" "}
+                {metrics.returnableCount === 1 ? "item" : "items"} with open
+                return windows
+              </p>
+            </div>
+
+            <div className="flex flex-col justify-center border-r border-[#E2E5E0] p-3.5 sm:p-5 lg:border-r-0 lg:p-6">
+              <p className="text-[13px] font-medium text-[#5E6B73]">
+                Closing soon
+              </p>
+              <p
+                className="mt-1 text-[18px] font-semibold tracking-[-0.02em] tabular sm:text-[22px]"
+                style={{
+                  color:
+                    metrics.closingSoonCount > 0
+                      ? "var(--status-critical-fg)"
+                      : "var(--ink-primary)",
+                }}
+              >
+                {metrics.closingSoonCount}{" "}
+                {metrics.closingSoonCount === 1 ? "item" : "items"}
+              </p>
+              <p className="mt-0.5 text-[13px] text-[#5E6B73] tabular">
+                {formatCurrency(metrics.closingSoonAmount)}
+              </p>
+            </div>
+
+            <div className="flex flex-col justify-center border-r border-[#E2E5E0] p-3.5 sm:p-5 lg:border-r-0 lg:p-6">
+              <p className="text-[13px] font-medium text-[#5E6B73]">
+                Warranties
+              </p>
+              <p className="mt-1 text-[18px] font-semibold tracking-[-0.02em] text-[#12191C] tabular sm:text-[22px]">
+                {metrics.activeWarrantyCount}{" "}
+                {metrics.activeWarrantyCount === 1 ? "item" : "items"}
+              </p>
+              <p className="mt-0.5 text-[13px] text-[#5E6B73] tabular">
+                {formatCurrency(metrics.activeWarrantyValue)}
+              </p>
+            </div>
+
+            <div className="flex flex-col justify-center p-3.5 sm:p-5 lg:p-6">
+              <p className="text-[13px] font-medium text-[#5E6B73]">
+                Vaulted
+              </p>
+              <p className="mt-1 text-[18px] font-semibold tracking-[-0.02em] text-[#12191C] tabular sm:text-[22px]">
+                {metrics.vaultedReceiptsCount}{" "}
+                {metrics.vaultedReceiptsCount === 1 ? "copy" : "copies"}
+              </p>
+              <p className="mt-0.5 text-[13px] text-[#5E6B73]">
+                Unfaded archive
+              </p>
+            </div>
+          </div>
+
+          {/* Urgent deadline footer strip inside the ledger sheet (zero nested card) */}
+          {prefs.inAppEnabled && criticalItem && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E5E0] bg-[#FFF5F6] px-5 py-3 text-[14px] sm:px-6">
+              <p className="text-[#12191C] tabular">
+                <span className="font-semibold text-[#BE123C]">
+                  {criticalItem.daysLeft === 0
+                    ? "Return closes today:"
+                    : `${criticalItem.daysLeft} ${criticalItem.daysLeft === 1 ? "day" : "days"} left:`}
+                </span>{" "}
+                {criticalItem.item.itemName} at {criticalItem.item.storeName} (
+                {formatCurrency(
+                  criticalItem.item.price * Math.max(1, criticalItem.item.quantity)
+                )}
+                ) closes {formatShortDate(criticalItem.deadlineDate)}.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setClaimItem(criticalItem.item)}
+                  className="btn-interactive btn-secondary-hover rounded border border-[#E2E5E0] bg-white px-3 py-1.5 text-[13px] font-medium text-[#12191C]"
+                >
+                  Draft return letter
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRemindersOpen(true)}
+                  className="btn-interactive btn-ghost-hover rounded px-2.5 py-1.5 text-[13px] font-medium text-[#BE123C]"
+                >
+                  Send SES reminder
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Filter & Search bar */}
+        <section
+          aria-label="Filter purchases"
+          className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div
+            role="tablist"
+            aria-label="Filter items by status"
+            className="inline-flex w-full overflow-x-auto rounded bg-[#ECEEEB] p-1 sm:w-auto"
+          >
+            {FILTER_TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`btn-interactive flex-1 whitespace-nowrap rounded px-3 py-1.5 text-[14px] font-medium sm:flex-initial ${
+                    active
+                      ? "bg-white text-[#0F766E] ring-1 ring-[#E2E5E0]"
+                      : "text-[#47545C]"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full sm:w-72">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5E6B73]"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search store, item, or order #"
+              aria-label="Search store, item, or order number"
+              className="h-9 w-full rounded border border-[#E2E5E0] bg-white pr-3 pl-9 text-[14px] text-[#12191C] placeholder:text-[#5E6B73] focus:border-[#0F766E] focus:outline-none"
+            />
+          </div>
+        </section>
+
+        {/* Interactive Purchase Ledger Table */}
+        <section
+          aria-label="Tracked purchases"
+          className="mt-4 overflow-hidden rounded-lg border border-[#E2E5E0] bg-white"
+        >
+          {/* Desktop table header */}
+          <div className="hidden grid-cols-[minmax(0,2fr)_96px_minmax(0,1.25fr)_124px_268px] items-center gap-4 border-b border-[#E2E5E0] bg-[#FAFBF9] px-5 py-3 text-[13px] font-medium text-[#5E6B73] md:grid">
+            <span>Purchase</span>
+            <span className="text-right">Price</span>
+            <span>Return countdown</span>
+            <span>Warranty ends</span>
+            <span className="text-right">Actions</span>
+          </div>
+
+          {filteredItems.length === 0 ? (
+            <div className="px-6 py-12 text-center">
+              <p className="text-[15px] font-medium text-[#12191C]">
+                No matching items in this view
+              </p>
+              <p className="mt-1 text-[13px] text-[#5E6B73]">
+                Try switching filters or add a new receipt photo or order email.
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-[#E2E5E0]">
+              {filteredItems.map((item) => {
+                const countdown = getReturnCountdown(item, referenceDate);
+                const warranty = getWarrantyStatus(item, referenceDate);
+                const lineTotal = item.price * Math.max(1, item.quantity);
+
+                const barColor =
+                  countdown.urgency === "critical"
+                    ? "#BE123C"
+                    : countdown.urgency === "urgent"
+                      ? "#B45309"
+                      : countdown.urgency === "safe"
+                        ? "#0F766E"
+                        : "#C7CDC5";
+
+                return (
+                  <li
+                    key={item.id}
+                    className="row-interactive grid grid-cols-1 gap-3.5 px-4 py-4 sm:px-5 md:grid-cols-[minmax(0,2fr)_96px_minmax(0,1.25fr)_124px_268px] md:items-center md:gap-4"
+                  >
+                    {/* Thumbnail + Item & Store */}
+                    <div className="flex min-w-0 items-start gap-3.5">
+                      <button
+                        type="button"
+                        onClick={() => setVaultItem(item)}
+                        aria-label={`View archived receipt for ${item.itemName}`}
+                        className="btn-interactive relative h-12 w-9 shrink-0 overflow-hidden rounded border border-[#E2E5E0] bg-[#F5F6F4]"
+                      >
+                        {item.receiptImageUrl ? (
+                          <img
+                            src={item.receiptImageUrl}
+                            alt=""
+                            width={36}
+                            height={48}
+                            className="h-full w-full object-cover object-top"
+                          />
+                        ) : (
+                          <span className="flex h-full w-full items-center justify-center text-[#5E6B73]">
+                            <FileText className="h-4 w-4" />
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2 md:block">
+                          <p className="truncate text-[15px] font-semibold text-[#12191C]">
+                            {item.itemName}
+                          </p>
+                          <span className="shrink-0 text-[15px] font-semibold text-[#12191C] tabular md:hidden">
+                            {formatCurrency(lineTotal)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[13px] text-[#5E6B73] tabular">
+                          {item.storeName} · {formatShortDate(item.purchaseDate)}
+                          {item.orderNumber ? ` · #${item.orderNumber}` : ""}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Desktop Price */}
+                    <div className="hidden text-right md:block">
+                      <p className="text-[15px] font-semibold text-[#12191C] tabular">
+                        {formatCurrency(lineTotal)}
+                      </p>
+                      {item.quantity > 1 && (
+                        <p className="text-[13px] text-[#5E6B73] tabular">
+                          Qty {item.quantity}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Return Countdown + Progress Bar */}
+                    <div className="min-w-0">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span
+                          className="text-[14px] font-semibold tabular"
+                          style={{ color: countdown.isOpen ? barColor : "#526069" }}
+                        >
+                          {countdown.label}
+                        </span>
+                        <span className="text-[13px] text-[#5E6B73] tabular">
+                          {countdown.isOpen
+                            ? formatShortDate(item.returnDeadline)
+                            : `${item.returnWindowDays}d policy`}
+                        </span>
+                      </div>
+                      <div
+                        aria-hidden="true"
+                        className="mt-1.5 h-1.5 w-full overflow-hidden rounded-sm bg-[#ECEEEB]"
+                      >
+                        <div
+                          className="h-full rounded-sm"
+                          style={{
+                            width: `${countdown.percentRemaining}%`,
+                            backgroundColor: barColor,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Warranty End Date */}
+                    <div className="flex items-baseline justify-between gap-2 md:block">
+                      <span className="text-[13px] text-[#5E6B73] md:hidden">
+                        Warranty
+                      </span>
+                      <div className="text-right md:text-left">
+                        <p className="text-[14px] font-medium text-[#12191C] tabular">
+                          {warranty.label}
+                        </p>
+                        <p className="text-[13px] text-[#5E6B73] tabular">
+                          {warranty.detail}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Row Quick Actions */}
+                    <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-[#ECEEEB] pt-2.5 md:flex-nowrap md:justify-end md:border-t-0 md:pt-0">
+                      <button
+                        type="button"
+                        onClick={() => setVaultItem(item)}
+                        className="btn-interactive btn-secondary-hover whitespace-nowrap rounded border border-[#E2E5E0] bg-white px-2.5 py-1.5 text-[13px] font-medium text-[#12191C]"
+                      >
+                        Receipt
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setClaimItem(item)}
+                        className="btn-interactive btn-secondary-hover whitespace-nowrap rounded border border-[#E2E5E0] bg-white px-2.5 py-1.5 text-[13px] font-medium text-[#0F766E]"
+                      >
+                        Claim letter
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleReturned(item)}
+                        title={
+                          item.status === "RETURNED"
+                            ? "Restore to active"
+                            : "Mark returned"
+                        }
+                        aria-label={
+                          item.status === "RETURNED"
+                            ? `Restore ${item.itemName} to active`
+                            : `Mark ${item.itemName} as returned`
+                        }
+                        className="btn-interactive btn-ghost-hover flex h-8 w-8 items-center justify-center rounded text-[#47545C]"
+                      >
+                        {item.status === "RETURNED" ? (
+                          <RotateCcw className="h-4 w-4" />
+                        ) : (
+                          <Check className="h-4 w-4" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingItem(item);
+                          setAddOpen(true);
+                        }}
+                        title="Edit purchase"
+                        aria-label={`Edit ${item.itemName}`}
+                        className="btn-interactive btn-ghost-hover flex h-8 w-8 items-center justify-center rounded text-[#47545C]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteItem(item)}
+                        title="Delete purchase"
+                        aria-label={`Delete ${item.itemName}`}
+                        className="btn-interactive btn-ghost-hover flex h-8 w-8 items-center justify-center rounded text-[#5E6B73]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Quiet archival footer */}
+        <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#5E6B73]">
+          <p>
+            ReturnVault · AWS Amplify Gen 2 MVP (Auth, Data, S3 Vault, Bedrock, SES)
+          </p>
+          <p>Local sandbox mode with synthetic demo receipts</p>
+        </footer>
+      </main>
+
+      {/* Drawers & Lightbox */}
+      <AddReceiptDrawer
+        key={`add-${cloudState}-${cloudEmail}`}
+        open={addOpen}
+        editingItem={editingItem}
+        onClose={() => {
+          setAddOpen(false);
+          setEditingItem(null);
+        }}
+        onSaveItems={handleSaveItems}
+      />
+
+      <ReceiptVaultModal
+        key={`vault-${cloudState}-${cloudEmail}`}
+        item={vaultItem}
+        referenceDate={referenceDate}
+        cloudState={cloudState}
+        onClose={() => setVaultItem(null)}
+        onOpenClaim={(item) => setClaimItem(item)}
+      />
+
+      <ClaimLetterDrawer
+        key={`claim-${cloudState}-${cloudEmail}`}
+        item={claimItem}
+        referenceDate={referenceDate}
+        defaultCustomerName={customerName}
+        onClose={() => setClaimItem(null)}
+      />
+
+      <RemindersDrawer
+        key={`rem-${cloudState}-${cloudEmail}`}
+        open={remindersOpen}
+        reminders={upcomingReminders}
+        prefs={prefs}
+        logs={logs}
+        onClose={() => setRemindersOpen(false)}
+        onUpdatePrefs={handleUpdatePrefs}
+        onDismissReminder={handleDismissReminder}
+        onLogSent={(entry) => handleLogSent(entry, authSeqRef.current)}
+      />
+
+      <SettingsDrawer
+        key={`set-${cloudState}-${cloudEmail}`}
+        open={settingsOpen}
+        cloudState={cloudState}
+        cloudEmail={cloudEmail}
+        onAuthChanged={() => void syncDataStore()}
+        customerName={customerName}
+        onChangeCustomerName={setCustomerName}
+        onResetDemo={handleResetDemo}
+        onClose={() => setSettingsOpen(false)}
+      />
+
+      {/* Non-layout-shifting status toast */}
+      <div
+        role="status"
+        aria-live="polite"
+        className={`pointer-events-none fixed bottom-5 left-5 z-50 rounded border border-[#12191C]/10 bg-[#12191C] px-4 py-2.5 text-[14px] font-medium text-white transition-[opacity,transform] duration-200 ease-out ${
+          toastMessage
+            ? "translate-y-0 opacity-100"
+            : "translate-y-2 opacity-0"
+        }`}
+      >
+        {toastMessage}
+      </div>
+    </div>
+  );
+}

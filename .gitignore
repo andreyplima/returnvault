@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+.npm/
+
+# Next.js build output
+.next/
+out/
+next-env.d.ts
+
+# Amplify generated artifacts
+.amplify/
+amplify_outputs.json
+amplify_outputs.dart
+amplifyconfiguration.json
+
+# Environment files (never commit secrets)
+.env
+.env.*
+
+# Logs and OS junk
+npm-debug.log*
+.DS_Store
+*.tsbuildinfo

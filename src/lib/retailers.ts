@@ -1,0 +1,196 @@
+export interface RetailerPolicy {
+  canonicalName: string;
+  aliases: string[];
+  defaultReturnDays: number;
+  electronicsReturnDays?: number;
+  policyReason: string;
+  defaultWarrantyMonths?: number;
+}
+
+export const RETAILER_POLICIES: RetailerPolicy[] = [
+  {
+    canonicalName: "Apple Store",
+    aliases: ["apple", "apple store", "apple.com"],
+    defaultReturnDays: 14,
+    electronicsReturnDays: 14,
+    policyReason: "Apple standard 14-day return window from delivery or pickup.",
+    defaultWarrantyMonths: 12,
+  },
+  {
+    canonicalName: "Best Buy",
+    aliases: ["best buy", "bestbuy", "bestbuy.com"],
+    defaultReturnDays: 15,
+    electronicsReturnDays: 15,
+    policyReason: "Best Buy standard 15-day return window for non-Plus members.",
+    defaultWarrantyMonths: 12,
+  },
+  {
+    canonicalName: "Amazon",
+    aliases: ["amazon", "amazon.com", "amazon prime"],
+    defaultReturnDays: 30,
+    electronicsReturnDays: 30,
+    policyReason: "Amazon standard 30-day return window from delivery.",
+  },
+  {
+    canonicalName: "Target",
+    aliases: ["target", "target.com"],
+    defaultReturnDays: 90,
+    electronicsReturnDays: 30,
+    policyReason:
+      "Target 90-day standard return window (30 days on electronics & entertainment).",
+  },
+  {
+    canonicalName: "Costco Wholesale",
+    aliases: ["costco", "costco wholesale", "costco.com"],
+    defaultReturnDays: 90,
+    electronicsReturnDays: 90,
+    policyReason:
+      "Costco 90-day electronics return window and extended 2-year tech warranty.",
+    defaultWarrantyMonths: 24,
+  },
+  {
+    canonicalName: "Home Depot",
+    aliases: ["home depot", "the home depot", "homedepot.com"],
+    defaultReturnDays: 90,
+    electronicsReturnDays: 30,
+    policyReason: "Home Depot 90-day standard return window (30 days on appliances).",
+  },
+  {
+    canonicalName: "REI Co-op",
+    aliases: ["rei", "rei co-op", "rei.com"],
+    defaultReturnDays: 365,
+    electronicsReturnDays: 90,
+    policyReason: "REI Co-op 1-year satisfaction return policy (90 days outdoor electronics).",
+  },
+  {
+    canonicalName: "Walmart",
+    aliases: ["walmart", "walmart.com"],
+    defaultReturnDays: 90,
+    electronicsReturnDays: 30,
+    policyReason: "Walmart 90-day standard return window (30 days on electronics).",
+  },
+  {
+    canonicalName: "IKEA",
+    aliases: ["ikea", "ikea.com"],
+    defaultReturnDays: 180,
+    policyReason: "IKEA 180-day opened / 365-day unopened return policy.",
+  },
+  {
+    canonicalName: "Nike",
+    aliases: ["nike", "nike.com"],
+    defaultReturnDays: 60,
+    policyReason: "Nike 60-day member return window.",
+  },
+];
+
+export function matchRetailerPolicy(text: string): RetailerPolicy | null {
+  const lower = text.toLowerCase();
+  for (const policy of RETAILER_POLICIES) {
+    if (policy.aliases.some((alias) => lower.includes(alias))) {
+      return policy;
+    }
+  }
+  return null;
+}
+
+export function inferCategoryAndWarranty(
+  itemName: string,
+  storeName: string
+): {
+  category: string;
+  warrantyMonths: number;
+  warrantyReason: string;
+} {
+  const lower = itemName.toLowerCase();
+  const isCostco = storeName.toLowerCase().includes("costco");
+
+  if (
+    /(drill|saw|driver|dewalt|milwaukee|makita|ryobi|impact|wrench|tool)/.test(
+      lower
+    )
+  ) {
+    return {
+      category: "Tools",
+      warrantyMonths: 36,
+      warrantyReason: "Typical 3-year power tool manufacturer warranty.",
+    };
+  }
+
+  if (
+    /(espresso|coffee|vacuum|dyson|breville|kitchenaid|blender|air fryer|microwave|washer|appliance|mixer)/.test(
+      lower
+    )
+  ) {
+    return {
+      category: "Home",
+      warrantyMonths: 24,
+      warrantyReason: "Standard 2-year small appliance limited warranty.",
+    };
+  }
+
+  if (
+    /(headphone|earbud|airpod|speaker|soundbar|sony wh|bose|microphone|audio)/.test(
+      lower
+    )
+  ) {
+    return {
+      category: "Audio",
+      warrantyMonths: 12,
+      warrantyReason: "Standard 1-year personal audio manufacturer warranty.",
+    };
+  }
+
+  if (
+    /(monitor|laptop|macbook|watch|ipad|iphone|tv|camera|tablet|power bank|charger|ssd|router|keyboard|mouse|gpu)/.test(
+      lower
+    )
+  ) {
+    return {
+      category: "Electronics",
+      warrantyMonths: isCostco ? 24 : 12,
+      warrantyReason: isCostco
+        ? "Costco 2nd-year extended electronics warranty."
+        : "Standard 1-year consumer electronics manufacturer warranty.",
+    };
+  }
+
+  if (/(jacket|coat|shoe|boot|sneaker|shirt|pant|hoodie|backpack|tent)/.test(lower)) {
+    return {
+      category: "Apparel",
+      warrantyMonths: lower.includes("patagonia") || lower.includes("jacket") ? 12 : 0,
+      warrantyReason:
+        lower.includes("patagonia")
+          ? "Brand ironclad repair / defect coverage."
+          : "Apparel typically carries no fixed hardware warranty.",
+    };
+  }
+
+  return {
+    category: "General",
+    warrantyMonths: 12,
+    warrantyReason: "Default 1-year consumer product warranty estimate (editable).",
+  };
+}
+
+export function suggestReturnWindow(
+  storeName: string,
+  categories: string[]
+): { days: number; reason: string } {
+  const policy = matchRetailerPolicy(storeName);
+  const hasElectronics = categories.some(
+    (c) => c === "Electronics" || c === "Audio"
+  );
+
+  if (policy) {
+    const days =
+      hasElectronics && policy.electronicsReturnDays
+        ? policy.electronicsReturnDays
+        : policy.defaultReturnDays;
+    return { days, reason: policy.policyReason };
+  }
+
+  return {
+    days: 30,
+    reason: "Standard 30-day retail return window estimate (editable).",
+  };
+}

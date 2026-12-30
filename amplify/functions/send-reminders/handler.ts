@@ -1,0 +1,468 @@
+import {
+  AdminGetUserCommand,
+  CognitoIdentityProviderClient,
+} from "@aws-sdk/client-cognito-identity-provider";
+import {
+  DeleteItemCommand,
+  DynamoDBClient,
+  PutItemCommand,
+  ScanCommand,
+  UpdateItemCommand,
+  type AttributeValue,
+} from "@aws-sdk/client-dynamodb";
+import { SESClient, SendEmailCommand } from "@aws-sdk/client-ses";
+
+export interface SendReminderArguments {
+  kind?: "return" | "warranty" | string | null;
+  itemName: string;
+  storeName: string;
+  price: number;
+  returnDeadline: string;
+  daysLeft: number;
+  orderNumber?: string | null;
+}
+
+export interface AppSyncOrScheduleEvent {
+  arguments?: SendReminderArguments;
+  identity?: {
+    sub?: string;
+    username?: string;
+    claims?: Record<string, string | boolean | undefined>;
+  };
+  source?: string;
+  referenceDate?: string;
+}
+
+interface ReminderClients {
+  ses?: Pick<SESClient, "send">;
+  ddb?: Pick<DynamoDBClient, "send">;
+  cognito?: Pick<CognitoIdentityProviderClient, "send">;
+}
+
+const defaultSes = new SESClient({
+  region: process.env.AWS_REGION ?? "us-east-1",
+});
+const defaultDdb = new DynamoDBClient({
+  region: process.env.AWS_REGION ?? "us-east-1",
+});
+const defaultCognito = new CognitoIdentityProviderClient({
+  region: process.env.AWS_REGION ?? "us-east-1",
+});
+
+function parseLeadDaysCsv(csv: string | undefined): number[] {
+  if (csv !== undefined) {
+    if (!csv.trim()) return [];
+    return csv
+      .split(",")
+      .map((part) => Number(part.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 0);
+  }
+  const fallback = process.env.REMINDER_DEFAULT_LEAD_DAYS ?? "7,3,1";
+  return fallback
+    .split(",")
+    .map((part) => Number(part.trim()))
+    .filter((n) => Number.isInteger(n) && n >= 0);
+}
+
+function diffUtcDays(fromIso: string, toIso: string): number {
+  const [fy, fm, fd] = fromIso.split("-").map(Number);
+  const [ty, tm, td] = toIso.split("-").map(Number);
+  const start = Date.UTC(fy, (fm || 1) - 1, fd || 1);
+  const end = Date.UTC(ty, (tm || 1) - 1, td || 1);
+  return Math.round((end - start) / 86_400_000);
+}
+
+export function buildReminderEmailText(params: {
+  kind: "return" | "warranty";
+  itemName: string;
+  storeName: string;
+  price: number;
+  deadlineDate: string;
+  daysLeft: number;
+  orderNumber?: string | null;
+  appUrl: string;
+}): { subject: string; textBody: string } {
+  const isWarranty = params.kind === "warranty";
+  const urgencyLabel = isWarranty
+    ? params.daysLeft <= 0
+      ? "Warranty coverage ends today"
+      : params.daysLeft === 1
+        ? "Warranty expires in 1 day"
+        : `Warranty expires in ${params.daysLeft} days`
+    : params.daysLeft <= 0
+      ? "Return window closes today"
+      : params.daysLeft === 1
+        ? "1 day left to return"
+        : `${params.daysLeft} days left to return`;
+
+  const subject = `[ReturnVault] ${urgencyLabel}: ${params.itemName} ($${params.price.toFixed(2)})`;
+  const textBody = [
+    isWarranty
+      ? "Warranty expiration reminder from ReturnVault"
+      : "Return deadline reminder from ReturnVault",
+    "",
+    `Item: ${params.itemName}`,
+    `Store: ${params.storeName}`,
+    `Purchase value: $${params.price.toFixed(2)}`,
+    params.orderNumber ? `Order #: ${params.orderNumber}` : null,
+    `${isWarranty ? "Warranty end date" : "Return deadline"}: ${params.deadlineDate} (${urgencyLabel})`,
+    "",
+    isWarranty
+      ? "Open ReturnVault to review your purchase details or draft a warranty inquiry:"
+      : "Open ReturnVault to review your purchase details or draft a return request:",
+    params.appUrl,
+  ]
+    .filter((line): line is string => line !== null)
+    .join("\n");
+
+  return { subject, textBody };
+}
+
+function readStr(attr: AttributeValue | undefined): string {
+  return attr?.S ?? "";
+}
+
+function readNum(attr: AttributeValue | undefined, fallback = 0): number {
+  return attr?.N !== undefined ? Number(attr.N) : fallback;
+}
+
+function readStrList(attr: AttributeValue | undefined): string[] {
+  if (attr?.L) return attr.L.map((entry) => entry.S ?? "").filter(Boolean);
+  if (attr?.SS) return attr.SS.filter(Boolean);
+  return [];
+}
+
+async function scanAllItems(
+  ddb: Pick<DynamoDBClient, "send">,
+  tableName: string,
+  extra: Omit<ConstructorParameters<typeof ScanCommand>[0], "TableName" | "ExclusiveStartKey"> = {}
+): Promise<Record<string, AttributeValue>[]> {
+  const rows: Record<string, AttributeValue>[] = [];
+  let startKey: Record<string, AttributeValue> | undefined;
+  do {
+    const page = await ddb.send(
+      new ScanCommand({
+        TableName: tableName,
+        ...extra,
+        ...(startKey ? { ExclusiveStartKey: startKey } : {}),
+      })
+    );
+    if (page.Items) rows.push(...page.Items);
+    startKey = page.LastEvaluatedKey;
+  } while (startKey);
+  return rows;
+}
+
+async function resolveVerifiedCognitoEmail(
+  cognito: Pick<CognitoIdentityProviderClient, "send">,
+  userPoolId: string,
+  usernameOrSub: string,
+  cache: Map<string, string | null>
+): Promise<string | null> {
+  const cleanKey = usernameOrSub.split("::")[0]?.trim() || "";
+  if (!userPoolId || !cleanKey) return null;
+  if (cache.has(cleanKey)) return cache.get(cleanKey) ?? null;
+
+  try {
+    const res = await cognito.send(
+      new AdminGetUserCommand({
+        UserPoolId: userPoolId,
+        Username: cleanKey,
+      })
+    );
+    const attrs = new Map(
+      (res.UserAttributes ?? []).map((a) => [a.Name ?? "", a.Value ?? ""])
+    );
+    const email = (attrs.get("email") ?? "").trim();
+    const verified = attrs.get("email_verified") === "true";
+    const resolved = verified && email.includes("@") ? email : null;
+    cache.set(cleanKey, resolved);
+    return resolved;
+  } catch {
+    cache.set(cleanKey, null);
+    return null;
+  }
+}
+
+export async function runReminderHandler(
+  event: AppSyncOrScheduleEvent,
+  clients: ReminderClients = {}
+) {
+  const ses = clients.ses ?? defaultSes;
+  const ddb = clients.ddb ?? defaultDdb;
+  const cognito = clients.cognito ?? defaultCognito;
+  const fromEmail = process.env.SES_FROM_EMAIL ?? "reminders@example.com";
+  const appUrl = process.env.APP_URL ?? "http://localhost:3000";
+  const userPoolId = process.env.USER_POOL_ID ?? "";
+  const verifiedCache = new Map<string, string | null>();
+
+  // 1. Authenticated on-demand AppSync mutation: resolve verified email directly from Cognito User Pool
+  if (event.arguments) {
+    const callerKey =
+      event.identity?.username?.trim() || event.identity?.sub?.trim() || "";
+    const claimVerified =
+      event.identity?.claims?.email_verified === true ||
+      event.identity?.claims?.email_verified === "true";
+    const claimEmail =
+      typeof event.identity?.claims?.email === "string"
+        ? event.identity.claims.email.trim()
+        : "";
+
+    const verifiedOwnerEmail =
+      (claimVerified && claimEmail.includes("@") ? claimEmail : null) ??
+      (await resolveVerifiedCognitoEmail(
+        cognito,
+        userPoolId,
+        callerKey,
+        verifiedCache
+      ));
+
+    if (!verifiedOwnerEmail) {
+      throw new Error(
+        "Authenticated Cognito user with a verified email address is required to send SES reminders."
+      );
+    }
+
+    const kind: "return" | "warranty" =
+      event.arguments.kind === "warranty" ? "warranty" : "return";
+    const { subject, textBody } = buildReminderEmailText({
+      kind,
+      itemName: event.arguments.itemName,
+      storeName: event.arguments.storeName,
+      price: event.arguments.price,
+      deadlineDate: event.arguments.returnDeadline,
+      daysLeft: event.arguments.daysLeft,
+      orderNumber: event.arguments.orderNumber,
+      appUrl,
+    });
+
+    const result = await ses.send(
+      new SendEmailCommand({
+        Source: fromEmail,
+        Destination: { ToAddresses: [verifiedOwnerEmail] },
+        Message: {
+          Subject: { Data: subject, Charset: "UTF-8" },
+          Body: { Text: { Data: textBody, Charset: "UTF-8" } },
+        },
+      })
+    );
+
+    return {
+      messageId: result.MessageId ?? "sent",
+      recipient: verifiedOwnerEmail,
+      subject,
+      bodyPreview: textBody,
+      sentAt: new Date().toISOString(),
+      channel: "EMAIL_SES",
+      status: "SENT",
+    };
+  }
+
+  // 2. Scheduled daily EventBridge sweep with full pagination, verified Cognito email lookup,
+  //    default lead-day fallback for owners without custom ReminderPreference rows,
+  //    and atomic pre-send conditional deduplication so retries never double-send.
+  const itemTable = process.env.TRACKED_ITEM_TABLE_NAME ?? "";
+  const prefTable = process.env.REMINDER_PREF_TABLE_NAME ?? "";
+  const logTable = process.env.REMINDER_LOG_TABLE_NAME ?? "";
+  const today = event.referenceDate ?? new Date().toISOString().slice(0, 10);
+
+  if (!itemTable || !prefTable) {
+    throw new Error(
+      "Scheduled reminder sweep requires TRACKED_ITEM_TABLE_NAME and REMINDER_PREF_TABLE_NAME."
+    );
+  }
+
+  const prefRows = await scanAllItems(ddb, prefTable);
+  const prefsByOwner = new Map<
+    string,
+    { emailEnabled: boolean; leadDays: number[]; warrantyDays: number }
+  >();
+  for (const row of prefRows) {
+    const ownerKey = readStr(row.owner).split("::")[0] ?? "";
+    if (!ownerKey) continue;
+    prefsByOwner.set(ownerKey, {
+      emailEnabled: row.emailEnabled?.BOOL !== false,
+      leadDays: parseLeadDaysCsv(
+        row.leadDaysCsv?.S !== undefined ? row.leadDaysCsv.S : undefined
+      ),
+      warrantyDays: readNum(row.warrantyNoticeDays, 30),
+    });
+  }
+
+  const defaultLeadDays = parseLeadDaysCsv(undefined);
+  const itemRows = await scanAllItems(ddb, itemTable, {
+    FilterExpression: "#st = :active",
+    ExpressionAttributeNames: { "#st": "status" },
+    ExpressionAttributeValues: { ":active": { S: "ACTIVE" } },
+  });
+
+  let sentCount = 0;
+  for (const row of itemRows) {
+    const itemId = readStr(row.id);
+    const rawOwner = readStr(row.owner);
+    const ownerSub = rawOwner.split("::")[0] ?? "";
+    if (!itemId || !ownerSub) continue;
+
+    const pref = prefsByOwner.get(ownerSub) ?? {
+      emailEnabled: true,
+      leadDays: defaultLeadDays,
+      warrantyDays: 30,
+    };
+    if (!pref.emailEnabled) continue;
+
+    // Never trust user-editable preference email strings — verify directly against Cognito User Pool!
+    const verifiedEmail = await resolveVerifiedCognitoEmail(
+      cognito,
+      userPoolId,
+      ownerSub,
+      verifiedCache
+    );
+    if (!verifiedEmail) continue;
+
+    const itemName = readStr(row.itemName);
+    const storeName = readStr(row.storeName);
+    const orderNumber = readStr(row.orderNumber);
+    const price = readNum(row.price, 0) * Math.max(1, readNum(row.quantity, 1));
+    const returnDeadline = readStr(row.returnDeadline);
+    const warrantyEndDate = readStr(row.warrantyEndDate);
+    const sentMarkers = readStrList(row.reminderSentDates);
+
+    const candidates: {
+      kind: "return" | "warranty";
+      deadline: string;
+      daysLeft: number;
+      marker: string;
+    }[] = [];
+    if (returnDeadline) {
+      const rDays = diffUtcDays(today, returnDeadline);
+      if (rDays >= 0 && pref.leadDays.includes(rDays)) {
+        candidates.push({
+          kind: "return",
+          deadline: returnDeadline,
+          daysLeft: rDays,
+          marker: `return:${returnDeadline}:${today}`,
+        });
+      }
+    }
+    if (warrantyEndDate && pref.warrantyDays > 0) {
+      const wDays = diffUtcDays(today, warrantyEndDate);
+      if (
+        wDays >= 0 &&
+        (wDays === pref.warrantyDays || wDays === 7 || wDays === 1) &&
+        wDays <= pref.warrantyDays
+      ) {
+        candidates.push({
+          kind: "warranty",
+          deadline: warrantyEndDate,
+          daysLeft: wDays,
+          marker: `warranty:${warrantyEndDate}:${today}`,
+        });
+      }
+    }
+
+    const currentMarkers = [...sentMarkers];
+    for (const cand of candidates) {
+      if (currentMarkers.includes(cand.marker)) continue;
+      const lockId = `${itemId}:${cand.marker}`;
+      const { subject, textBody } = buildReminderEmailText({
+        kind: cand.kind,
+        itemName,
+        storeName,
+        price,
+        deadlineDate: cand.deadline,
+        daysLeft: cand.daysLeft,
+        orderNumber,
+        appUrl,
+      });
+
+      // Atomic idempotency claim BEFORE sending SES email so retries cannot double-send
+      if (logTable) {
+        const nowIso = new Date().toISOString();
+        try {
+          await ddb.send(
+            new PutItemCommand({
+              TableName: logTable,
+              ConditionExpression: "attribute_not_exists(id)",
+              Item: {
+                id: { S: lockId },
+                owner: { S: rawOwner },
+                itemId: { S: itemId },
+                itemName: { S: itemName },
+                storeName: { S: storeName },
+                channel: { S: "EMAIL_SES" },
+                recipient: { S: verifiedEmail },
+                subject: { S: subject },
+                bodyPreview: { S: textBody },
+                sentAt: { S: nowIso },
+                createdAt: { S: nowIso },
+                updatedAt: { S: nowIso },
+                status: { S: "SENT" },
+              },
+            })
+          );
+        } catch (err) {
+          if (
+            err &&
+            typeof err === "object" &&
+            "name" in err &&
+            err.name === "ConditionalCheckFailedException"
+          ) {
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      try {
+        await ses.send(
+          new SendEmailCommand({
+            Source: fromEmail,
+            Destination: { ToAddresses: [verifiedEmail] },
+            Message: {
+              Subject: { Data: subject, Charset: "UTF-8" },
+              Body: { Text: { Data: textBody, Charset: "UTF-8" } },
+            },
+          })
+        );
+      } catch (sesErr) {
+        if (logTable) {
+          await ddb
+            .send(
+              new DeleteItemCommand({
+                TableName: logTable,
+                Key: { id: { S: lockId } },
+              })
+            )
+            .catch(() => {});
+        }
+        // Isolate single-recipient SES delivery errors so other owners in the daily sweep still receive reminders
+        console.error("SES delivery failed for item", itemId, sesErr);
+        continue;
+      }
+
+      currentMarkers.push(cand.marker);
+      sentCount += 1;
+      await ddb.send(
+        new UpdateItemCommand({
+          TableName: itemTable,
+          Key: { id: { S: itemId } },
+          UpdateExpression: "SET reminderSentDates = :dates",
+          ExpressionAttributeValues: {
+            ":dates": { L: currentMarkers.map((m) => ({ S: m })) },
+          },
+        })
+      );
+    }
+  }
+
+  return {
+    mode: "scheduled_sweep",
+    checkedAt: new Date().toISOString(),
+    referenceDate: today,
+    sentCount,
+    status: "ok",
+  };
+}
+
+export const handler = async (event: AppSyncOrScheduleEvent) =>
+  runReminderHandler(event);

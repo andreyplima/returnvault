@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #f5f6f4;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eceeeb;
+  --border-hairline: #e2e5e0;
+  --border-strong: #c7cdc5;
+  --ink-primary: #12191c;
+  --ink-secondary: #47545c;
+  --ink-muted: #5e6b73;
+  --accent-primary: #0f766e;
+  --accent-primary-hover: #0d5e58;
+  --accent-tint: #e8f5f3;
+
+  --status-critical-fg: #be123c;
+  --status-critical-bg: #ffe4e6;
+  --status-urgent-fg: #b45309;
+  --status-urgent-bg: #fef3c7;
+  --status-safe-fg: #0f766e;
+  --status-safe-bg: #e6f4f1;
+  --status-closed-fg: #526069;
+  --status-closed-bg: #eef0ee;
+
+  /* Typography scale */
+  --text-heading: 1.125rem;
+  --text-body: 0.9375rem;
+  --text-sm: 0.8125rem;
+
+  /* Emil Kowalski design-engineering motion tokens */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html {
+  scrollbar-gutter: stable;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+}
+
+body {
+  font-family: var(--font-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  font-size: var(--text-body);
+  line-height: 1.45;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile press feedback with explicit properties (never transition: all) */
+.btn-interactive {
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.btn-interactive:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.row-interactive {
+  transition: background-color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row-interactive:hover {
+    background-color: #f9faf8;
+  }
+
+  .btn-primary-hover:hover:not(:disabled) {
+    background-color: var(--accent-primary-hover);
+  }
+
+  .btn-secondary-hover:hover:not(:disabled) {
+    background-color: var(--bg-canvas);
+    border-color: var(--border-strong);
+  }
+
+  .btn-ghost-hover:hover:not(:disabled) {
+    background-color: var(--bg-subtle);
+    color: var(--ink-primary);
+  }
+}
+
+/* Drawer / modal enter & exit states (transform + opacity + visibility only) */
+.drawer-backdrop {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 200ms var(--ease-out),
+    visibility 200ms var(--ease-out);
+}
+
+.drawer-backdrop[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+}
+
+.drawer-panel {
+  transform: translateX(100%);
+  opacity: 0.96;
+  visibility: hidden;
+  transition:
+    transform 240ms var(--ease-drawer),
+    opacity 200ms var(--ease-out),
+    visibility 240ms var(--ease-drawer);
+}
+
+.drawer-panel[data-open="true"] {
+  transform: translateX(0);
+  opacity: 1;
+  visibility: visible;
+}
+
+.modal-panel {
+  transform: scale(0.96);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    transform 220ms var(--ease-out),
+    opacity 180ms var(--ease-out),
+    visibility 220ms var(--ease-out);
+}
+
+.modal-panel[data-open="true"] {
+  transform: scale(1);
+  opacity: 1;
+  visibility: visible;
+}
+
+/* Zero-layout-shift label swapper (e.g. Copy letter / Copied) */
+.swap-grid {
+  display: inline-grid;
+  align-items: center;
+  justify-items: center;
+}
+
+.swap-grid > span {
+  grid-area: 1 / 1;
+  transition: opacity 150ms var(--ease-out);
+}
+
+/* Reduced motion keeps opacity clarity while dropping positional motion */
+@media (prefers-reduced-motion: reduce) {
+  .btn-interactive:active:not(:disabled) {
+    transform: none;
+  }
+
+  .drawer-panel {
+    transform: none;
+    opacity: 0;
+    transition:
+      opacity 160ms ease,
+      visibility 160ms ease;
+  }
+
+  .drawer-panel[data-open="true"] {
+    transform: none;
+    opacity: 1;
+  }
+
+  .modal-panel {
+    transform: none;
+    opacity: 0;
+    transition:
+      opacity 160ms ease,
+      visibility 160ms ease;
+  }
+
+  .modal-panel[data-open="true"] {
+    transform: none;
+    opacity: 1;
+  }
+}
