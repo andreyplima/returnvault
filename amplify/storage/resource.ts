@@ -1,9 +1,10 @@
 import { defineStorage } from "@aws-amplify/backend";
 
 /**
- * Amazon S3 permanent receipt image vault (Amplify Gen 2).
- * Thermal receipts fade in months; S3 keeps private owner-scoped copies indefinitely.
- * Fits AWS S3 free tier (5 GB standard storage, 20,000 GET, 2,000 PUT).
+ * Private receipt photos (Amazon S3). A signed-in person can reach only their
+ * own folder, and visitors can reach nothing. The receipt reader's own access
+ * is in custom/permissions.ts: declared here, it would make the storage and
+ * function stacks depend on each other, and the publish would fail.
  */
 export const storage = defineStorage({
   name: "receiptVault",

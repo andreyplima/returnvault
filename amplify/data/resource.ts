@@ -1,12 +1,14 @@
 import { type ClientSchema, a, defineData } from "@aws-amplify/backend";
-import { extractReceipt } from "../functions/extract-receipt/resource";
 import { draftClaim } from "../functions/draft-claim/resource";
-import { sendReminders } from "../functions/send-reminders/resource";
+import { extractReceipt } from "../functions/extract-receipt/resource";
+import { sendReminderEmail } from "../functions/send-reminder-email/resource";
 
 /**
- * Amplify Gen 2 Data schema (AWS AppSync + Amazon DynamoDB).
- * Every record uses owner-based authorization so each user sees only their own receipts.
- * Fits AWS DynamoDB (25 GB, 25 WCU/RCU always free) & AppSync free tier.
+ * The database and API (Amazon DynamoDB and AWS AppSync). Each record belongs
+ * to the person who saved it, and only that person can read or change it. The
+ * three operations at the end need a signed-in person.
+ *
+ * Renaming or removing a model deletes its table and everything in it.
  */
 const schema = a.schema({
   Receipt: a
@@ -41,9 +43,10 @@ const schema = a.schema({
       warrantyEndDate: a.date(),
       status: a.enum(["ACTIVE", "RETURNED", "KEPT", "CLAIMED"]),
       receiptImagePath: a.string(),
+      // The reminder steps already emailed, so none is sent twice.
       reminderSentDates: a.string().array(),
       notes: a.string(),
-      // Warranty registration helper (all optional; older records stay valid)
+      // Warranty registration. All optional, so older records stay valid.
       serialNumber: a.string(),
       registrationNeeded: a.string(),
       registrationDeadline: a.date(),
@@ -145,14 +148,12 @@ const schema = a.schema({
     })
     .returns(a.json())
     .authorization((allow) => [allow.authenticated()])
-    .handler(a.handler.function(sendReminders)),
+    .handler(a.handler.function(sendReminderEmail)),
 });
 
 export type Schema = ClientSchema<typeof schema>;
 
 export const data = defineData({
   schema,
-  authorizationModes: {
-    defaultAuthorizationMode: "userPool",
-  },
+  authorizationModes: { defaultAuthorizationMode: "userPool" },
 });

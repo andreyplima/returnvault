@@ -37,13 +37,14 @@ Every value read from a receipt can be edited, and missing values stay empty ins
 
 ## How it was built
 
-ReturnVault was built with AI coding tools, including Grok, Gemini, and Claude Code, on AWS Amplify Gen 2. The first version and the features added on December 30, 2026 were made without the **AWS Agent Toolkit Amplify skill** (`aws-amplify`). On December 31, the skill guided a review of the backend and the fixes that followed. The log of the last review is in [`docs/amplify-skill-review.md`](docs/amplify-skill-review.md).
+ReturnVault was built with AI coding tools, including Grok, Gemini, and Claude Code, on AWS Amplify Gen 2. It happened in two steps:
+
+1. The first version and the features added on December 30, 2026 were made without the **AWS Agent Toolkit Amplify skill** (`aws-amplify`).
+2. On December 31, the skill guided a review and fixes ([log](docs/amplify-skill-review.md)). Then Claude Code rebuilt the whole backend in [`amplify/`](amplify/) with the skill, starting from its scaffold. The [build log](docs/amplify-skill-build-log.md) says which skill guidance led to what, and what was carried over.
 
 ```bash
 aws agent-toolkit add-skill --skill-name aws-amplify
 ```
-
-The review checked the backend against the skill's guidance: Amplify Gen 2 `define*` functions, records locked to their owner, and the reminder function kept in the data stack to avoid circular dependencies. The fixes that followed put the daily usage limits in their own `backend.createStack` and made the sign-in screen handle the sign-in steps Cognito can return.
 
 ## AWS architecture
 
@@ -56,7 +57,8 @@ The backend is TypeScript in [`amplify/`](amplify/).
 | Receipt photos | Amazon S3, private folder per person | [`storage/resource.ts`](amplify/storage/resource.ts) |
 | Receipt, label, and form reading | AWS Lambda calling OpenAI | [`functions/extract-receipt/`](amplify/functions/extract-receipt/) |
 | AI letters | AWS Lambda calling OpenAI | [`functions/draft-claim/`](amplify/functions/draft-claim/) |
-| Reminder emails (paused in the live app) | Amazon EventBridge Scheduler, AWS Lambda, Amazon SES | [`functions/send-reminders/`](amplify/functions/send-reminders/) |
+| Scheduled reminder emails (paused in the live app) | Amazon EventBridge Scheduler, AWS Lambda, Amazon SES | [`functions/send-reminders/`](amplify/functions/send-reminders/) |
+| A reminder email you ask for (paused in the live app) | AWS Lambda, Amazon SES | [`functions/send-reminder-email/`](amplify/functions/send-reminder-email/) |
 | Daily limits | Amazon DynamoDB counter table | [`functions/shared/usage.ts`](amplify/functions/shared/usage.ts) |
 | Website | AWS Amplify Hosting (static export) | [`scripts/deploy-static.sh`](scripts/deploy-static.sh) |
 
@@ -120,7 +122,7 @@ npm run test:autofill
 
 ## Deploy
 
-You need AWS credentials for the account that owns the Amplify app. Publish the backend first, because the website relies on it. **Use Node.js 20 for the backend step:** the Amplify command in this project stops with "Cannot find module" on Node 22 and 24.
+You need AWS credentials for the account that owns the Amplify app. Publish the backend first, because the website relies on it. Every publish so far used Node.js 20. The backend also builds on Node 22, but no publish has been run with it yet.
 
 1. Store the OpenAI key as an Amplify secret named `OPENAI_API_KEY`. For a personal test backend, run `npx ampx sandbox secret set OPENAI_API_KEY`.
 2. Optional, for reminder emails: verify a sender address in Amazon SES.
@@ -157,7 +159,7 @@ See [`config/env.sample.txt`](config/env.sample.txt). Never commit keys or `.env
 ## Project layout
 
 ```text
-amplify/                 Backend: auth, data, storage, and three Lambda functions
+amplify/                 Backend: auth, data, storage, and four Lambda functions
 src/app/                 Pages
 src/components/          Dashboard, demo intro, sign-in, and side panels
 src/lib/                 Dates, store policies, on-device readers, sample data, tests

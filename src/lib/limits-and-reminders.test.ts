@@ -1,9 +1,16 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { countUsage } from "../../amplify/functions/shared/usage";
 import { normalizeReceipt } from "../../amplify/functions/extract-receipt/handler";
 import { runReminderHandler } from "../../amplify/functions/send-reminders/handler";
+import { sendRequestedReminder } from "../../amplify/functions/send-reminder-email/handler";
 import { getBookmarklet } from "./bookmarklet";
-import { dueLeadDay, dueRegistrationStep, easternDate } from "./reminder-rules";
+import {
+  REMINDER_TIME_ZONE,
+  dueLeadDay,
+  dueRegistrationStep,
+  easternDate,
+} from "./reminder-rules";
 import { suggestRegistrationForNewItem } from "./registration";
 import { parseOrderEmailLocally } from "./extractor";
 import { parseReceiptText } from "./receipt-ocr-parser";
@@ -116,6 +123,11 @@ describe("reminder timing", () => {
     expect(easternDate(new Date("2027-07-15T04:30:00Z"))).toBe("2027-07-15");
   });
 
+  it("starts the scheduled run in the same time zone the reminders use", () => {
+    const file = readFileSync("amplify/functions/send-reminders/resource.ts", "utf8");
+    expect(file).toContain(`const timezone = "${REMINDER_TIME_ZONE}";`);
+  });
+
   it("keeps a step due until the next one", () => {
     expect(dueLeadDay(8, [7, 3, 1])).toBeNull();
     expect(dueLeadDay(5, [7, 3, 1])).toBe(7);
@@ -185,7 +197,7 @@ describe("reminder timing", () => {
     const db = fakeDb();
     const send = vi.fn(async () => ({ MessageId: "m" }));
     const request = () =>
-      runReminderHandler(
+      sendRequestedReminder(
         {
           arguments: {
             kind: "return", itemName: "Lens\nInjected: x", storeName: "Shop", price: 10,
@@ -207,7 +219,7 @@ describe("reminder timing", () => {
     const clients = { ddb: ddb as never, ses: { send } as never };
     expect(await runReminderHandler({}, clients)).toMatchObject({ status: "paused", sentCount: 0 });
     await expect(
-      runReminderHandler(
+      sendRequestedReminder(
         {
           arguments: {
             itemName: "Lens", storeName: "Shop", price: 10,
