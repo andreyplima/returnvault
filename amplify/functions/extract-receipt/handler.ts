@@ -1,4 +1,4 @@
-import { inferCategoryAndWarranty, suggestReturnWindow } from "../../../src/lib/retailers";
+import { chooseReturnWindow, inferCategoryAndWarranty } from "../../../src/lib/retailers";
 import { loadReceiptImage, type ImageArguments, type ImageEvent } from "../shared/images";
 import { generateStructured, nullable, objectSchema } from "../shared/openai";
 import { countUsage } from "../shared/usage";
@@ -10,6 +10,10 @@ export const receiptSchema = objectSchema({
   storeName: nullable("string"),
   purchaseDate: nullable("string", "Purchase date as YYYY-MM-DD"),
   orderNumber: nullable("string"),
+  returnWindowDays: nullable(
+    "integer",
+    "Days allowed for returns, only when the receipt or email states it"
+  ),
   items: {
     type: "array",
     items: objectSchema({
@@ -41,6 +45,7 @@ const INSTRUCTIONS = [
   "Only extract values that are visibly present. Never guess or invent values.",
   "Return null for every missing, unclear, or unreadable field.",
   "Use the purchase or order date, not a delivery, return, or expiration date.",
+  "Set returnWindowDays only when a return window in days is stated and applies to the items bought. If different windows apply to different items, return null. Never use a refund processing time, delivery time, or warranty length.",
   "Do not mistake a store number for an order or receipt number.",
   "For each purchased item, return its unit price. If the receipt shows a line total for multiple units and the quantity is visible, divide the line total by the quantity and round to cents.",
   "If quantity is not printed and the line is a normal single-item listing, use 1; if quantity is present but unreadable, return null.",
@@ -138,13 +143,17 @@ export function normalizeReceipt(data: Record<string, unknown>): Record<string, 
   if (!storeName && !purchaseDate && !items.length && total === null) {
     throw new Error("No readable receipt details were found.");
   }
-  const ret = suggestReturnWindow(storeName ?? "", items.map((i) => i.category));
+  const ret = chooseReturnWindow(
+    typeof data.returnWindowDays === "number" ? data.returnWindowDays : null,
+    storeName ?? "",
+    items.map((i) => i.category)
+  );
   return {
     storeName,
     purchaseDate,
     orderNumber,
     suggestedReturnDays: ret.days,
-    returnPolicyReason: "Estimate: " + ret.reason,
+    returnPolicyReason: ret.reason,
     items,
     subtotal,
     tax,

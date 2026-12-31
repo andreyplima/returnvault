@@ -2,7 +2,8 @@ import { todayIso } from "./dates";
 import {
   inferCategoryAndWarranty,
   matchRetailerPolicy,
-  suggestReturnWindow,
+  chooseReturnWindow,
+  findPrintedReturnDays,
 } from "./retailers";
 import { suggestRegistrationForNewItem } from "./registration";
 import { SAMPLE_RECEIPT_PHOTO_NAME } from "./sample-data";
@@ -231,7 +232,8 @@ export function parseOrderEmailLocally(emailText: string): ExtractedReceipt {
     ];
   }
 
-  const returnSuggestion = suggestReturnWindow(
+  const returnSuggestion = chooseReturnWindow(
+    findPrintedReturnDays(emailText),
     storeName,
     items.map((item) => item.category)
   );
