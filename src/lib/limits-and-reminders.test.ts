@@ -70,6 +70,7 @@ beforeEach(() => {
   vi.stubEnv("REMINDER_PREF_TABLE_NAME", "Prefs");
   vi.stubEnv("REMINDER_LOG_TABLE_NAME", "Logs");
   vi.stubEnv("USER_POOL_ID", "pool");
+  vi.stubEnv("SES_FROM_EMAIL", "sender@example.com");
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -197,6 +198,27 @@ describe("reminder timing", () => {
     expect((await request()).subject).not.toContain("\n");
     await expect(request()).rejects.toThrow(/Daily limit reached/);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends and records nothing while no sender is set", async () => {
+    vi.stubEnv("SES_FROM_EMAIL", "");
+    const ddb = { send: vi.fn() };
+    const send = vi.fn();
+    const clients = { ddb: ddb as never, ses: { send } as never };
+    expect(await runReminderHandler({}, clients)).toMatchObject({ status: "paused", sentCount: 0 });
+    await expect(
+      runReminderHandler(
+        {
+          arguments: {
+            itemName: "Lens", storeName: "Shop", price: 10,
+            returnDeadline: "2027-01-10", daysLeft: 3,
+          },
+        },
+        clients
+      )
+    ).rejects.toThrow(/Email reminders are off/);
+    expect(send).not.toHaveBeenCalled();
+    expect(ddb.send).not.toHaveBeenCalled();
   });
 });
 

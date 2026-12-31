@@ -17,7 +17,7 @@ Built with **AWS Amplify Gen 2** and **Next.js** for the AWS "Amplify Your Ideas
 | Read a receipt photo or order email | On your device (Tesseract and a text parser) | OpenAI through AWS Lambda, with the on-device reader as backup |
 | Track return windows and warranties | Saved in this browser | Saved to your account (AppSync and DynamoDB) |
 | Keep a copy of the receipt | This browser | Your private folder in Amazon S3 |
-| Reminders | In the app, plus a preview of the email | In the app, plus email through Amazon SES |
+| Reminders | In the app | In the app. Email through Amazon SES is built, and paused in the live app |
 | Return, warranty, and late-return letters | Free template | Free template, or "Write with AI" |
 | Register a product for its warranty | Copy your details into a practice form | Finds the brand's official page and checks your filled form |
 
@@ -56,7 +56,7 @@ The backend is TypeScript in [`amplify/`](amplify/).
 | Receipt photos | Amazon S3, private folder per person | [`storage/resource.ts`](amplify/storage/resource.ts) |
 | Receipt, label, and form reading | AWS Lambda calling OpenAI | [`functions/extract-receipt/`](amplify/functions/extract-receipt/) |
 | AI letters | AWS Lambda calling OpenAI | [`functions/draft-claim/`](amplify/functions/draft-claim/) |
-| Reminder emails | Amazon EventBridge Scheduler, AWS Lambda, Amazon SES | [`functions/send-reminders/`](amplify/functions/send-reminders/) |
+| Reminder emails (paused in the live app) | Amazon EventBridge Scheduler, AWS Lambda, Amazon SES | [`functions/send-reminders/`](amplify/functions/send-reminders/) |
 | Daily limits | Amazon DynamoDB counter table | [`functions/shared/usage.ts`](amplify/functions/shared/usage.ts) |
 | Website | AWS Amplify Hosting (static export) | [`scripts/deploy-static.sh`](scripts/deploy-static.sh) |
 
@@ -80,9 +80,11 @@ Limits reset at midnight US Eastern time. Change them on the Lambda functions wi
 
 ### Reminders
 
-The reminder function runs at 8 AM US Eastern time, and again at noon to catch up on anything missed. Each reminder is sent once, only to the verified email of the account.
+Reminders show in the app. **Email reminders are built but paused in the live app**, because sending to everyone needs a sender domain and Amazon SES production access. To turn them on, set `SES_FROM_EMAIL` when you publish the backend and `NEXT_PUBLIC_EMAIL_REMINDERS=on` when you publish the website.
 
-A new Amazon SES account is in a **sandbox**: it can send only to addresses you verified in SES. To email every user, request production access in the SES console. Reminders inside the app work either way.
+When email is on, the reminder function runs at 8 AM US Eastern time, and again at noon to catch up on anything missed. Each reminder is sent once, only to the verified email of the account.
+
+A new Amazon SES account is in a **sandbox**: it can send only to addresses you verified in SES. To email every user, request production access in the SES console.
 
 ### Account code emails
 
@@ -121,11 +123,10 @@ npm run test:autofill
 You need AWS credentials for the account that owns the Amplify app. Publish the backend first, because the website relies on it. **Use Node.js 20 for the backend step:** the Amplify command in this project stops with "Cannot find module" on Node 22 and 24.
 
 1. Store the OpenAI key as an Amplify secret named `OPENAI_API_KEY`. For a personal test backend, run `npx ampx sandbox secret set OPENAI_API_KEY`.
-2. Verify a sender address in Amazon SES.
-3. Publish the backend. Always set `SES_FROM_EMAIL`, or it goes back to a placeholder.
+2. Optional, for reminder emails: verify a sender address in Amazon SES.
+3. Publish the backend. Add `SES_FROM_EMAIL=you@your-domain.example` only if you want reminder emails.
    ```bash
-   CI=1 SES_FROM_EMAIL=you@your-domain.example \
-     NEXT_PUBLIC_APP_URL=https://main.<amplify-app-id>.amplifyapp.com \
+   CI=1 NEXT_PUBLIC_APP_URL=https://main.<amplify-app-id>.amplifyapp.com \
      npx ampx pipeline-deploy --branch main --app-id <amplify-app-id> --outputs-out-dir .
    ```
 4. Publish the website.
@@ -133,7 +134,7 @@ You need AWS credentials for the account that owns the Amplify app. Publish the 
    APP_ID=<amplify-app-id> scripts/deploy-static.sh
    ```
 
-[`amplify.yml`](amplify.yml) is there for anyone who prefers to connect the repository to Amplify Hosting. In that case set `NEXT_PUBLIC_BACKEND_MODE=amplify` and `SES_FROM_EMAIL` in the Amplify console.
+[`amplify.yml`](amplify.yml) is there for anyone who prefers to connect the repository to Amplify Hosting. In that case set `NEXT_PUBLIC_BACKEND_MODE=amplify` in the Amplify console, plus `SES_FROM_EMAIL` if you want reminder emails.
 
 ### Settings
 
@@ -146,7 +147,8 @@ See [`config/env.sample.txt`](config/env.sample.txt). Never commit keys or `.env
 | `OPENAI_MODEL` | `gpt-6.2-sol` | Model for receipts, labels, forms, and letters |
 | `OPENAI_FALLBACK_MODEL` | `gpt-6.1-terra` | Used if the main model rejects a request |
 | `BEDROCK_FALLBACK_ENABLED`, `BEDROCK_MODEL_ID` | `false`, none | Optional Bedrock fallback |
-| `SES_FROM_EMAIL` | `reminders@example.com` | Verified sender address |
+| `SES_FROM_EMAIL` | not set | Verified sender for reminder emails. Without it they are paused |
+| `NEXT_PUBLIC_EMAIL_REMINDERS` | not set | `on` shows email reminders in the app |
 | `AUTH_FROM_EMAIL` | not set | Sender for sign-up and password codes. Set it only after SES production access is approved |
 | `NEXT_PUBLIC_APP_URL` | the live app | Link inside reminder emails |
 | `REMINDER_DEFAULT_LEAD_DAYS` | `7,3,1` | Default reminder days |

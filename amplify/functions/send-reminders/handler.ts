@@ -232,7 +232,13 @@ export async function runReminderHandler(
   const ses = clients.ses ?? defaultSes;
   const ddb = clients.ddb ?? defaultDdb;
   const cognito = clients.cognito ?? defaultCognito;
-  const fromEmail = process.env.SES_FROM_EMAIL ?? "reminders@example.com";
+  const fromEmail = process.env.SES_FROM_EMAIL?.trim() ?? "";
+  if (!fromEmail) {
+    if (event.arguments) {
+      throw new Error("Email reminders are off. Reminders in the app still work.");
+    }
+    return { mode: "scheduled_sweep", sentCount: 0, status: "paused" };
+  }
   const appUrl = process.env.APP_URL ?? "http://localhost:3000";
   const userPoolId = process.env.USER_POOL_ID ?? "";
   const verifiedCache = new Map<string, string | null>();

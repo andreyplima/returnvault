@@ -139,7 +139,7 @@ export function SettingsDrawer({
               <p className="mt-1">
                 {signedIn
                   ? "Your purchases and receipt photos are saved privately to your account."
-                  : "The purchases shown are made up, and anything you add stays in this browser. Create a free account for AI receipt reading, email reminders, and purchases on every device."}
+                  : "The purchases shown are made up, and anything you add stays in this browser. Create a free account for AI receipt reading and letters, and purchases on every device."}
               </p>
             </div>
 

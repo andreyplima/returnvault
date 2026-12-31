@@ -9,6 +9,7 @@ import {
   signIn,
   signUp,
 } from "aws-amplify/auth";
+import { EMAIL_REMINDERS_ON } from "@/lib/email-reminders";
 
 export type AuthView = "signin" | "signup" | "confirm" | "forgot" | "reset";
 
@@ -243,7 +244,7 @@ export function AuthPanel({ view, onChangeView, onSignedIn }: AuthPanelProps) {
             {newPassword && <span className="mt-1 block text-[13px]">{PASSWORD_HINT}</span>}
           </label>
         )}
-        {view === "signup" && (
+        {view === "signup" && EMAIL_REMINDERS_ON && (
           <p className="text-[13px] text-[#47545C]">
             With an account, ReturnVault emails you before a return window or warranty ends. You
             can turn these emails off under Deadline reminders.
