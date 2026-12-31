@@ -86,6 +86,8 @@ const schema = a.schema({
       imageBase64: a.string(),
       imageMimeType: a.string(),
       fileName: a.string(),
+      imagePath: a.string(),
+      idToken: a.string(),
     })
     .returns(a.json())
     .authorization((allow) => [allow.authenticated()])
@@ -105,6 +107,8 @@ const schema = a.schema({
       warrantyEndDate: a.string(),
       issueDescription: a.string(),
       customerName: a.string(),
+      serialNumber: a.string(),
+      supportUrl: a.string(),
     })
     .returns(a.json())
     .authorization((allow) => [allow.authenticated()])

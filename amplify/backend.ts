@@ -30,6 +30,34 @@ const bedrockPolicy = new PolicyStatement({
 backend.extractReceipt.resources.lambda.addToRolePolicy(bedrockPolicy);
 backend.draftClaim.resources.lambda.addToRolePolicy(bedrockPolicy);
 
+const receiptBucket = backend.storage.resources.bucket;
+backend.extractReceipt.addEnvironment("RECEIPT_VAULT_BUCKET_NAME", receiptBucket.bucketName);
+backend.extractReceipt.addEnvironment(
+  "AUTH_USER_POOL_ID",
+  backend.auth.resources.userPool.userPoolId
+);
+backend.extractReceipt.addEnvironment(
+  "AUTH_IDENTITY_POOL_ID",
+  backend.auth.resources.cfnResources.cfnIdentityPool.ref
+);
+backend.extractReceipt.resources.lambda.addToRolePolicy(
+  new PolicyStatement({
+    effect: Effect.ALLOW,
+    actions: ["s3:GetObject"],
+    resources: [
+      receiptBucket.arnForObjects("receipts/*"),
+      receiptBucket.arnForObjects("extraction-temp/*"),
+    ],
+  })
+);
+backend.extractReceipt.resources.lambda.addToRolePolicy(
+  new PolicyStatement({
+    effect: Effect.ALLOW,
+    actions: ["s3:PutObject", "s3:DeleteObject"],
+    resources: [receiptBucket.arnForObjects("extraction-temp/*")],
+  })
+);
+
 const trackedItemTable = backend.data.resources.tables["TrackedItem"];
 const reminderPrefTable = backend.data.resources.tables["ReminderPreference"];
 const reminderLogTable = backend.data.resources.tables["ReminderLog"];

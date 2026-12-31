@@ -6,11 +6,11 @@ Snap a receipt photo or paste an order confirmation email. ReturnVault extracts 
 
 ## Features
 
-1. **Receipt Photo Upload & Order Email Extraction (Editable)**: Snap or upload a receipt photo (mobile camera supported) or paste an order confirmation email. Amazon Bedrock (or the built-in offline parser in local demo mode) extracts store name, order number, purchase date, itemized prices, suggested return window, and suggested warranty length. Every field stays editable before and after saving.
+1. **Receipt Photo Upload & Order Email Extraction (Editable)**: Snap or upload a receipt photo (mobile camera supported) or paste an order confirmation email. OpenAI, called by an AWS Lambda, or on-device OCR in local demo mode extracts store name, order number, purchase date, itemized prices, suggested return window, and suggested warranty length. Every field stays editable before and after saving.
 2. **Permanent Unfaded Receipt Vault**: Thermal store receipts fade within months. ReturnVault archives private, owner-scoped receipt copies in **Amazon S3 (Amplify Storage)** with a zoomable lightbox viewer and one-click download.
 3. **Returnable Balance Ledger & Countdown Dashboard**: Shows **`$X` still returnable today**, closing-soon risk within 7 days, active warranty totals, vaulted receipt counts, per-item color-coded return countdown bars, and warranty end dates.
 4. **Return Deadline Reminders (Amazon SES + In-App)**: In-app alerts for approaching return windows and expiring warranties, plus a daily EventBridge-scheduled **Amazon SES** Lambda reminder function and on-demand email dispatch/preview.
-5. **Warranty Registration Helper**: Many products ask you to register them for the warranty, and it is easy to forget. Each purchase tracks whether registration is needed (yes / no / unknown), an optional registration deadline, the registration page, the status (not started / registered / not needed), the registered-on date, and the model/serial number. The dashboard shows a **Register warranties** count and filter. Opening a receipt shows a **Register warranty** card with the deadline countdown, an **Open registration page** button (a verified official brand page from a curated table, or a "Search registration page" web search when no verified page is known), and a **Copy details** panel with one-tap copy for owner name, email, product, model/serial number, store, purchase date, price, and order number, plus **Copy all** and a link to the receipt image. **Mark as registered** stores the date; **Not needed** hides the item from the list. Registration reminders appear in-app and in the scheduled Amazon SES emails: the same lead days before a saved deadline, or 3 days after purchase and then weekly up to 4 times when no deadline is saved. The brand table works without Amazon Bedrock; when Bedrock is available, receipt extraction can also flag registration. Some brands require or recommend registration; requirements vary, so always check the brand's page.
+5. **Warranty Registration Helper**: Many products ask you to register them for the warranty, and it is easy to forget. Each purchase tracks whether registration is needed (yes / no / unknown), an optional registration deadline, the registration page, the status (not started / registered / not needed), the registered-on date, and the model/serial number. The dashboard shows a **Register warranties** count and filter. Opening a receipt shows a **Register warranty** card with the deadline countdown, an **Open registration page** button (a verified official brand page from a curated table, or a "Search registration page" web search when no verified page is known), and a **Copy details** panel with one-tap copy for owner name, email, product, model/serial number, store, purchase date, price, and order number, plus **Copy all** and a link to the receipt image. **Mark as registered** stores the date; **Not needed** hides the item from the list. Registration reminders appear in-app and in the scheduled Amazon SES emails: the same lead days before a saved deadline, or 3 days after purchase and then weekly up to 4 times when no deadline is saved. The brand table works without any AI provider; when AI extraction is available, receipt extraction can also flag registration. Some brands require or recommend registration; requirements vary, so always check the brand's page.
 6. **One-Click AI Claim & Return Letter Generator**: Generates concise, ready-to-send **Return Request**, **Warranty Claim**, or **Courtesy Late-Return Exception** emails quoting exact order numbers, purchase dates, item amounts, and policy deadlines. Copy to clipboard, open in your mail client (`mailto:`), or download as `.txt`.
 
 ## Screenshots
@@ -40,8 +40,8 @@ All backend resources are defined as TypeScript code in [`amplify/`](amplify/):
 | Authentication | [`amplify/auth/resource.ts`](amplify/auth/resource.ts) | Amazon Cognito (email code sign-in) | 10,000 MAUs free |
 | Data & API | [`amplify/data/resource.ts`](amplify/data/resource.ts) | AWS AppSync + Amazon DynamoDB (`owner()` auth) | 25 GB DynamoDB always free + AppSync free tier |
 | Receipt Vault | [`amplify/storage/resource.ts`](amplify/storage/resource.ts) | Amazon S3 (`receipts/{entity_id}/*`) | 5 GB standard storage free |
-| AI Extraction | [`amplify/functions/extract-receipt/`](amplify/functions/extract-receipt/resource.ts) | AWS Lambda + Amazon Bedrock Converse (`amazon.nova-lite`) | 1M Lambda requests/mo free; pay-per-token Bedrock usage (verify current AWS Bedrock regional pricing) |
-| Claim Writer | [`amplify/functions/draft-claim/`](amplify/functions/draft-claim/resource.ts) | AWS Lambda + Amazon Bedrock Converse | 1M Lambda requests/mo free |
+| AI Extraction | [`amplify/functions/extract-receipt/`](amplify/functions/extract-receipt/resource.ts) | AWS Lambda + OpenAI API | 1M Lambda requests/mo free; OpenAI API usage billed per token |
+| Claim Writer | [`amplify/functions/draft-claim/`](amplify/functions/draft-claim/resource.ts) | AWS Lambda + OpenAI API | 1M Lambda requests/mo free; OpenAI API usage billed per token |
 | Reminders | [`amplify/functions/send-reminders/`](amplify/functions/send-reminders/resource.ts) | AWS Lambda (`schedule: "every day"`) + Amazon SES | EventBridge + Lambda + SES free tier |
 | Hosting CI/CD | [`amplify.yml`](amplify.yml) | AWS Amplify Hosting (Next.js SSR) | 1,000 build mins & 15 GB served/mo free |
 
@@ -75,11 +75,25 @@ Do **not** commit credentials or environment files to git. See [`config/env.samp
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `NEXT_PUBLIC_BACKEND_MODE` | `local` | Set to `amplify` when connecting to a live AWS Amplify Gen 2 backend |
-| `AWS_REGION` | `us-east-1` | AWS region for Bedrock and Amazon SES |
-| `BEDROCK_MODEL_ID` | `us.amazon.nova-lite-v1:0` | Multimodal Bedrock model ID for receipt OCR & claim letter drafting |
+| `AWS_REGION` | `us-east-1` | AWS region for backend services and Amazon SES |
+| `OPENAI_API_KEY` | none | Amplify secret stored in AWS SSM Parameter Store; available only to the AI Lambda functions |
+| `OPENAI_MODEL` | `gpt-6.3-astra` | OpenAI model for receipt extraction and claim letters |
+| `OPENAI_FALLBACK_MODEL` | `gpt-6.2-sol` | Model used if the primary model rejects image input or structured output |
+| `BEDROCK_MODEL_ID` | none | Optional Bedrock model for fallback |
+| `BEDROCK_FALLBACK_ENABLED` | `false` | Set to `true`, together with `BEDROCK_MODEL_ID`, to try Bedrock if OpenAI fails |
 | `SES_FROM_EMAIL` | `reminders@example.com` | Verified Amazon SES sender address |
 | `REMINDER_DEFAULT_LEAD_DAYS` | `7,3,1` | Default reminder lead days before return window expiration |
 | `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | Public Amplify URL linked in SES reminder emails |
+
+## AI provider
+
+When signed in, receipt extraction and claim-letter drafting use the **OpenAI API**. The Lambda functions read `OPENAI_API_KEY` through Amplify Gen 2's `secret("OPENAI_API_KEY")`, backed by an AWS SSM SecureString parameter. The key is never included in the browser bundle, repository, or Amplify outputs.
+
+The browser uploads a resized copy of the receipt to the user's private S3 folder. The extraction Lambda verifies ownership, reads that image from S3, downscales it if needed, and requests structured JSON from OpenAI. Unknown fields are returned as null, and the user reviews the result under **Check these details**. The temporary copy is deleted after extraction.
+
+If OpenAI fails, the Lambda tries Amazon Bedrock only when `BEDROCK_FALLBACK_ENABLED=true` and `BEDROCK_MODEL_ID` are set. Otherwise the app falls back to on-device Tesseract OCR for receipts and an editable template for claim letters. Amplify Hosting, Cognito authentication, AppSync and DynamoDB data, and S3 storage are unchanged.
+
+To set the secret for a deployed branch, store it as a SecureString at `/amplify/shared/<amplify-app-id>/OPENAI_API_KEY`, or use the branch-specific Amplify secret path. For a local sandbox, run `npx ampx sandbox secret set OPENAI_API_KEY`.
 
 ## Deploying to AWS Amplify (When Ready)
 
@@ -88,7 +102,7 @@ Do **not** commit credentials or environment files to git. See [`config/env.samp
    aws agent-toolkit add-skill --skill-name aws-amplify
    # or: npx -y skills add awslabs/agent-plugins --skill aws-amplify
    ```
-2. Verify a sender email in **Amazon SES** and confirm Bedrock model access (`us.amazon.nova-lite-v1:0`) in your target region.
+2. Verify a sender email in **Amazon SES** and configure the OpenAI API key as an Amplify secret (see **AI provider** below).
 3. Test your cloud sandbox locally:
    ```bash
    npx ampx sandbox
@@ -99,13 +113,13 @@ Do **not** commit credentials or environment files to git. See [`config/env.samp
 
 ```text
 amplify/
-  backend.ts                         # Backend wiring & least-privilege Bedrock/SES IAM policies
+  backend.ts                         # Backend wiring & least-privilege S3/SES/Bedrock IAM policies
   auth/resource.ts                   # Amazon Cognito email auth
   data/resource.ts                   # AppSync/DynamoDB models & custom Lambda operations
   storage/resource.ts                # S3 private receipt vault
   functions/
-    extract-receipt/                 # Multimodal Bedrock receipt/email extraction Lambda
-    draft-claim/                     # Bedrock return/warranty claim letter Lambda
+    extract-receipt/                 # Multimodal OpenAI receipt/email extraction Lambda
+    draft-claim/                     # OpenAI return/warranty claim letter Lambda
     send-reminders/                  # Daily scheduled + on-demand Amazon SES reminder Lambda
 config/
   env.sample.txt                     # Environment variable reference (no .env files committed)

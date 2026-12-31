@@ -1,4 +1,4 @@
-import { defineFunction } from "@aws-amplify/backend";
+import { defineFunction, secret } from "@aws-amplify/backend";
 
 export const draftClaim = defineFunction({
   name: "draft-claim",
@@ -6,6 +6,11 @@ export const draftClaim = defineFunction({
   timeoutSeconds: 30,
   memoryMB: 256,
   environment: {
-    BEDROCK_MODEL_ID: process.env.BEDROCK_MODEL_ID ?? "us.amazon.nova-lite-v1:0",
+    OPENAI_API_KEY: secret("OPENAI_API_KEY"),
+    OPENAI_MODEL: process.env.OPENAI_MODEL || "gpt-6.3-astra",
+    OPENAI_FALLBACK_MODEL: process.env.OPENAI_FALLBACK_MODEL || "gpt-6.2-sol",
+    BEDROCK_MODEL_ID: process.env.BEDROCK_MODEL_ID ?? "",
+    BEDROCK_FALLBACK_ENABLED:
+      process.env.BEDROCK_FALLBACK_ENABLED === "true" ? "true" : "false",
   },
 });

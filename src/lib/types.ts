@@ -59,7 +59,8 @@ export interface ExtractedReceipt {
   purchaseDate: string;
   suggestedReturnDays: number;
   returnPolicyReason: string;
-  extractionEngine: "bedrock" | "local-parser" | "browser-ocr";
+  extractionEngine: "openai" | "bedrock" | "local-parser" | "browser-ocr";
+  extractionModel?: string;
   confidenceNote: string;
   items: ExtractedLineItem[];
   subtotal?: number | null;
@@ -103,7 +104,7 @@ export interface UpcomingReminder {
 export interface ClaimLetterResult {
   subject: string;
   body: string;
-  engine: "bedrock" | "local-composer";
+  engine: "openai" | "bedrock" | "local-composer";
 }
 
 export interface DashboardMetrics {

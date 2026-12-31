@@ -34,7 +34,7 @@ const CLAIM_MODES: { value: ClaimType; label: string }[] = [
 
 function withClaimTimeout<T>(task: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Cloud drafting timed out.")), 10_000);
+    const timer = setTimeout(() => reject(new Error("Cloud drafting timed out.")), 29_000);
     task.then(
       (v) => {
         clearTimeout(timer);
@@ -104,6 +104,8 @@ export function ClaimLetterDrawer({
           ...safeClaimItem,
           issueDescription: note,
           customerName: signer,
+          serialNumber: targetItem.serialNumber || undefined,
+          supportUrl: getSupportLink(targetItem)?.url,
             })
           )
         );
@@ -338,7 +340,7 @@ export function ClaimLetterDrawer({
                 </button>
               </div>
 
-              {engine !== "bedrock" && body && !loading && (
+              {engine !== "bedrock" && engine !== "openai" && body && !loading && (
                 <div
                   role="note"
                   data-testid="claim-template-notice"
@@ -396,9 +398,11 @@ export function ClaimLetterDrawer({
                       Letter body
                     </label>
                     <span className="text-[13px] text-[#5E6B73]">
-                      {engine === "bedrock"
-                        ? "Drafted by Amazon Bedrock"
-                        : "Editable template"}
+                      {engine === "openai"
+                        ? "Drafted by OpenAI"
+                        : engine === "bedrock"
+                          ? "Drafted by Amazon Bedrock"
+                          : "Editable template"}
                     </span>
                   </div>
                   <textarea

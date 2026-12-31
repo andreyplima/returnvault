@@ -606,6 +606,48 @@ export async function deleteAmplifyItem(
   if (!res.data) throw new Error("Failed to delete item from Amplify Data.");
 }
 
+async function downscaleForCloud(dataUrl: string): Promise<Blob> {
+  const original = await (await fetch(dataUrl)).blob();
+  if (typeof document === "undefined") return original;
+  const url = URL.createObjectURL(original);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not open receipt image."));
+      el.src = url;
+    });
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    const supported = ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(original.type);
+    if (supported && w <= 1800 && h <= 3200 && original.size <= 4 * 1024 * 1024) {
+      return original;
+    }
+    if (!w || !h) throw new Error("Receipt image is empty.");
+    const scale = Math.min(1, 1800 / w, 3200 / h);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Could not prepare receipt image.");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error("Could not prepare receipt image."))),
+        "image/jpeg",
+        0.88
+      )
+    );
+    canvas.width = 0;
+    canvas.height = 0;
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function invokeAmplifyExtract(params: {
   sourceType: "photo" | "email";
   emailText?: string;
@@ -614,21 +656,71 @@ export async function invokeAmplifyExtract(params: {
   fileName?: string;
 }): Promise<ExtractedReceipt> {
   const client = getAmplifyDataClient();
-  const res = await client.queries.extractReceipt(params);
-  if (!res.data) {
-    throw new Error(res.errors?.[0]?.message || "Amplify Bedrock extraction failed.");
+  let tempPath: string | undefined;
+  let uploadFinished: Promise<unknown> | undefined;
+  try {
+    let idToken: string | undefined;
+    if (params.sourceType === "photo") {
+      if (!params.imageBase64?.startsWith("data:")) {
+        throw new Error("No receipt image was provided.");
+      }
+      const session = await fetchAuthSession();
+      if (!session.identityId || !session.tokens?.idToken) {
+        throw new Error("Sign in to use cloud extraction.");
+      }
+      idToken = session.tokens.idToken.toString();
+      const blob = await downscaleForCloud(params.imageBase64);
+      const ext =
+        blob.type === "image/png" ? "png" :
+        blob.type === "image/webp" ? "webp" :
+        blob.type === "image/gif" ? "gif" : "jpg";
+      tempPath = "receipts/" + session.identityId + "/extract-" + crypto.randomUUID() + "." + ext;
+      uploadFinished = uploadData({
+        path: tempPath,
+        data: blob,
+        options: { contentType: blob.type || "image/jpeg" },
+      }).result;
+      await uploadFinished;
+    }
+    if (params.sourceType === "email" && (params.emailText?.length ?? 0) > 30_000) {
+      throw new Error("Order email is too long.");
+    }
+    const res = await client.queries.extractReceipt({
+      sourceType: params.sourceType,
+      fileName: params.fileName,
+      ...(params.sourceType === "email" ? { emailText: params.emailText } : {}),
+      ...(tempPath ? { imagePath: tempPath, idToken } : {}),
+    });
+    if (!res.data) {
+      throw new Error(res.errors?.[0]?.message || "Cloud extraction failed.");
+    }
+    const parsed = (
+      typeof res.data === "string" ? JSON.parse(res.data) : res.data
+    ) as ExtractedReceipt;
+    const { withRegistrationSuggestions } = await import("./extractor");
+    const normalized: ExtractedReceipt = {
+      ...parsed,
+      storeName: parsed.storeName ?? "",
+      orderNumber: parsed.orderNumber ?? "",
+      purchaseDate: parsed.purchaseDate ?? "",
+      items: (parsed.items ?? []).map((item) => ({
+        ...item,
+        itemName: item.itemName ?? "",
+        price: item.price ?? 0,
+        quantity: item.quantity ?? 1,
+        registrationUrl: item.registrationUrl ?? null,
+      })),
+    };
+    return {
+      ...withRegistrationSuggestions(normalized),
+      extractionEngine: parsed.extractionEngine === "openai" ? "openai" : "bedrock",
+      confidenceNote: parsed.confidenceNote || "Review the extracted fields before saving.",
+    };
+  } finally {
+    if (tempPath) {
+      await remove({ path: tempPath }).catch(() => {});
+    }
   }
-  const parsed =
-    typeof res.data === "string"
-      ? (JSON.parse(res.data) as ExtractedReceipt)
-      : (res.data as unknown as ExtractedReceipt);
-  const { withRegistrationSuggestions } = await import("./extractor");
-  return {
-    ...withRegistrationSuggestions(parsed),
-    extractionEngine: "bedrock",
-    confidenceNote:
-      "Extracted by Amazon Bedrock via Cognito-authenticated Amplify AppSync. Review fields before saving.",
-  };
 }
 
 export async function invokeAmplifyDraftClaim(params: {
@@ -643,6 +735,8 @@ export async function invokeAmplifyDraftClaim(params: {
   warrantyEndDate: string | null;
   issueDescription: string;
   customerName: string;
+  serialNumber?: string;
+  supportUrl?: string;
 }): Promise<ClaimLetterResult> {
   const client = getAmplifyDataClient();
   const res = await client.mutations.draftClaimLetter({
@@ -657,15 +751,21 @@ export async function invokeAmplifyDraftClaim(params: {
     warrantyEndDate: params.warrantyEndDate || undefined,
     issueDescription: params.issueDescription || undefined,
     customerName: params.customerName || undefined,
+    serialNumber: params.serialNumber || undefined,
+    supportUrl: params.supportUrl || undefined,
   });
   if (!res.data) {
     throw new Error(res.errors?.[0]?.message || "Amplify Bedrock claim draft failed.");
   }
   const parsed =
     typeof res.data === "string"
-      ? (JSON.parse(res.data) as { subject: string; body: string })
-      : (res.data as unknown as { subject: string; body: string });
-  return { subject: parsed.subject, body: parsed.body, engine: "bedrock" };
+      ? (JSON.parse(res.data) as { subject: string; body: string; engine?: string })
+      : (res.data as unknown as { subject: string; body: string; engine?: string });
+  return {
+    subject: parsed.subject,
+    body: parsed.body,
+    engine: parsed.engine === "openai" ? "openai" : "bedrock",
+  };
 }
 
 export async function invokeAmplifySendReminder(params: {

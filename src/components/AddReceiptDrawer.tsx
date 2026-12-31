@@ -42,7 +42,7 @@ interface EditableDraftItem {
 
 type ReviewField = NonNullable<ExtractedReceipt["lowConfidenceFields"]>[number];
 const LOW_CLASS = " !border-amber-500 !bg-amber-50 ring-1 ring-amber-300";
-const CLOUD_TIMEOUT_MS = 10_000;
+const CLOUD_TIMEOUT_MS = 29_000;
 
 function cloudAttempt<T>(task: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -187,7 +187,12 @@ export function AddReceiptDrawer({
   const applyExtraction = (data: ExtractedReceipt) => {
     setStoreName(data.storeName);
     setOrderNumber(data.orderNumber);
-    const needsReview = data.extractionEngine === "browser-ocr";
+    const needsReview =
+      data.extractionEngine === "browser-ocr" ||
+      data.extractionEngine === "openai" ||
+      data.extractionEngine === "bedrock";
+    setStoreName(data.storeName || "");
+    setOrderNumber(data.orderNumber || "");
     setPurchaseDate(data.purchaseDate || (needsReview ? "" : todayIso()));
     setReview(
       needsReview
@@ -206,7 +211,7 @@ export function AddReceiptDrawer({
     setDraftItems(
       data.items.map((item) => ({
         key: makeKey(),
-        itemName: item.itemName,
+        itemName: item.itemName ?? "",
         category: CATEGORIES.includes(item.category) ? item.category : "General",
         price: item.price > 0 ? String(item.price) : "",
         quantity: String(item.quantity || 1),
