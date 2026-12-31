@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 describe("OpenAI backend", () => {
-  it("uses gpt-6.3-astra and strict structured output with image input", async () => {
+  it("uses gpt-6.2-sol and strict structured output with image input", async () => {
     fetchMock.mockResolvedValue(ok({ value: "yes" }));
     const result = await generateStructured(
       { ...input, image: { bytes: Buffer.from("image"), mimeType: "image/jpeg" } },
@@ -69,7 +69,9 @@ describe("OpenAI backend", () => {
     );
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(result.engine).toBe("openai");
-    expect(body.model).toBe("gpt-6.3-astra");
+    expect(body.model).toBe("gpt-6.2-sol");
+    expect(body.reasoning).toEqual({ effort: "low" });
+    expect(body.input[0].content[1].detail).toBe("auto");
     expect(body.store).toBe(false);
     expect(body.text.format).toMatchObject({ type: "json_schema", strict: true });
     expect(body.input[0].content[1].type).toBe("input_image");
@@ -77,9 +79,9 @@ describe("OpenAI backend", () => {
 
   it("honors OPENAI_MODEL", async () => {
     fetchMock.mockResolvedValue(ok({ value: "yes" }));
-    vi.stubEnv("OPENAI_MODEL", "custom-model");
+    vi.stubEnv("OPENAI_MODEL", "gpt-6.3-astra");
     await generateStructured(input, (d) => d);
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("custom-model");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("gpt-6.3-astra");
   });
 
   it("switches models only when image or structured output is unsupported", async () => {
@@ -89,7 +91,7 @@ describe("OpenAI backend", () => {
       )
       .mockResolvedValueOnce(ok({ value: "yes" }));
     const result = await generateStructured(input, (d) => d);
-    expect(result.model).toBe("gpt-6.2-sol");
+    expect(result.model).toBe("gpt-6.1-terra");
   });
 
   it("does not call Bedrock unless fallback is enabled", async () => {
@@ -159,8 +161,8 @@ describe("receipt image handling", () => {
     const resized = prepareImage(PNG.sync.write(large));
     expect(resized.mimeType).toBe("image/jpeg");
     const decoded = jpeg.decode(resized.bytes);
-    expect(decoded.width).toBe(1800);
-    expect(decoded.height).toBe(900);
+    expect(decoded.width).toBe(1500);
+    expect(decoded.height).toBe(750);
 
     const small = new PNG({ width: 20, height: 20 });
     const bytes = PNG.sync.write(small);

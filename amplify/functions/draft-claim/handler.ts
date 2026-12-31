@@ -69,7 +69,7 @@ export const handler = async (event: { arguments: DraftClaimArguments }) => {
         subject: { type: "string" },
         body: { type: "string" },
       }),
-      maxOutputTokens: 2500,
+      maxOutputTokens: 1000,
     },
     (data) => {
       if (

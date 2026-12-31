@@ -5,7 +5,7 @@ import {
 } from "@aws-sdk/client-bedrock-runtime";
 import type { AIResult, PreparedImage } from "./types";
 
-export const DEFAULT_OPENAI_MODEL = "gpt-6.3-astra";
+export const DEFAULT_OPENAI_MODEL = "gpt-6.2-sol";
 const OPENAI_BUDGET_MS = 18_000;
 const BEDROCK_TIMEOUT_MS = 5_000;
 
@@ -45,7 +45,13 @@ interface ResponseBody {
     type?: string;
     content?: { type?: string; text?: string }[];
   }[];
-  usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    total_tokens?: number;
+    input_tokens_details?: { cached_tokens?: number };
+    output_tokens_details?: { reasoning_tokens?: number };
+  };
 }
 
 async function callOpenAI(
@@ -64,7 +70,7 @@ async function callOpenAI(
         input.image.mimeType +
         ";base64," +
         input.image.bytes.toString("base64"),
-      detail: "high",
+      detail: "auto",
     });
   }
   const body: Record<string, unknown> = {
@@ -119,7 +125,9 @@ async function callOpenAI(
       model,
       latencyMs: Date.now() - started,
       inputTokens: data.usage?.input_tokens ?? null,
+      cachedInputTokens: data.usage?.input_tokens_details?.cached_tokens ?? null,
       outputTokens: data.usage?.output_tokens ?? null,
+      reasoningTokens: data.usage?.output_tokens_details?.reasoning_tokens ?? null,
     })
   );
   if (data.status && data.status !== "completed") {
@@ -165,7 +173,7 @@ export async function generateStructured(
   const started = Date.now();
   const primary = process.env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL;
   const fallbackModel =
-    process.env.OPENAI_FALLBACK_MODEL?.trim() || "gpt-6.2-sol";
+    process.env.OPENAI_FALLBACK_MODEL?.trim() || "gpt-6.1-terra";
   const models = primary === fallbackModel ? [primary] : [primary, fallbackModel];
 
   if (process.env.OPENAI_API_KEY) {

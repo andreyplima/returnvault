@@ -21,8 +21,8 @@ export const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const MAX_INLINE_BYTES = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const MAX_PIXELS = 30_000_000;
-export const MAX_WIDTH = 1800;
-export const MAX_HEIGHT = 3200;
+export const MAX_WIDTH = 1500;
+export const MAX_HEIGHT = 1500;
 
 export interface ImageArguments {
   imagePath?: string | null;

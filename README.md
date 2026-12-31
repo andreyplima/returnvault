@@ -77,8 +77,8 @@ Do **not** commit credentials or environment files to git. See [`config/env.samp
 | `NEXT_PUBLIC_BACKEND_MODE` | `local` | Set to `amplify` when connecting to a live AWS Amplify Gen 2 backend |
 | `AWS_REGION` | `us-east-1` | AWS region for backend services and Amazon SES |
 | `OPENAI_API_KEY` | none | Amplify secret stored in AWS SSM Parameter Store; available only to the AI Lambda functions |
-| `OPENAI_MODEL` | `gpt-6.3-astra` | OpenAI model for receipt extraction and claim letters |
-| `OPENAI_FALLBACK_MODEL` | `gpt-6.2-sol` | Model used if the primary model rejects image input or structured output |
+| `OPENAI_MODEL` | `gpt-6.2-sol` | OpenAI model for receipt extraction and claim letters; can also be set to `gpt-6.3-astra` |
+| `OPENAI_FALLBACK_MODEL` | `gpt-6.1-terra` | Model used if the primary model rejects image input or structured output |
 | `BEDROCK_MODEL_ID` | none | Optional Bedrock model for fallback |
 | `BEDROCK_FALLBACK_ENABLED` | `false` | Set to `true`, together with `BEDROCK_MODEL_ID`, to try Bedrock if OpenAI fails |
 | `SES_FROM_EMAIL` | `reminders@example.com` | Verified Amazon SES sender address |
@@ -89,7 +89,7 @@ Do **not** commit credentials or environment files to git. See [`config/env.samp
 
 When signed in, receipt extraction and claim-letter drafting use the **OpenAI API**. The Lambda functions read `OPENAI_API_KEY` through Amplify Gen 2's `secret("OPENAI_API_KEY")`, backed by an AWS SSM SecureString parameter. The key is never included in the browser bundle, repository, or Amplify outputs.
 
-The browser uploads a resized copy of the receipt to the user's private S3 folder. The extraction Lambda verifies ownership, reads that image from S3, downscales it if needed, and requests structured JSON from OpenAI. Unknown fields are returned as null, and the user reviews the result under **Check these details**. The temporary copy is deleted after extraction.
+The browser uploads a resized copy of the receipt to the user's private S3 folder. The extraction Lambda verifies ownership, reads that image from S3, downscales it to at most 1500 pixels on the long side, and requests structured JSON from OpenAI. Unknown fields are returned as null, and the user reviews the result under **Check these details**. The temporary copy is deleted after extraction.
 
 If OpenAI fails, the Lambda tries Amazon Bedrock only when `BEDROCK_FALLBACK_ENABLED=true` and `BEDROCK_MODEL_ID` are set. Otherwise the app falls back to on-device Tesseract OCR for receipts and an editable template for claim letters. Amplify Hosting, Cognito authentication, AppSync and DynamoDB data, and S3 storage are unchanged.
 

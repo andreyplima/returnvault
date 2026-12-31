@@ -181,7 +181,7 @@ export const handler = async (event: ExtractEvent) => {
       text,
       image,
       schema: receiptSchema,
-      maxOutputTokens: 4000,
+      maxOutputTokens: 2000,
     },
     normalizeReceipt
   );

@@ -620,11 +620,11 @@ async function downscaleForCloud(dataUrl: string): Promise<Blob> {
     const w = img.naturalWidth;
     const h = img.naturalHeight;
     const supported = ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(original.type);
-    if (supported && w <= 1800 && h <= 3200 && original.size <= 4 * 1024 * 1024) {
+    if (supported && w <= 1500 && h <= 1500 && original.size <= 4 * 1024 * 1024) {
       return original;
     }
     if (!w || !h) throw new Error("Receipt image is empty.");
-    const scale = Math.min(1, 1800 / w, 3200 / h);
+    const scale = Math.min(1, 1500 / Math.max(w, h));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(w * scale));
     canvas.height = Math.max(1, Math.round(h * scale));
