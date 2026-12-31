@@ -586,7 +586,7 @@ export function parseReceiptText(
       quantity: d.quantity,
       suggestedWarrantyMonths: inferred.warrantyMonths,
       warrantyReason: inferred.warrantyReason,
-      serialNumber: d.serial || d.model || null,
+      serialNumber: d.serial || null,
       modelNumber: d.model || null,
       lowConfidence: d.low || mismatch,
     };

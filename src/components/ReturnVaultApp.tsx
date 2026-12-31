@@ -27,6 +27,8 @@ import {
   type CloudConnectionState,
   deleteAmplifyItem,
   detectCloudConnectionState,
+  getBackendMode,
+  hasStoredCloudSession,
   loadAmplifyCloudItems,
   loadAmplifyCloudLogs,
   loadAmplifyCloudPrefs,
@@ -52,6 +54,8 @@ import type {
   TrackedItem,
 } from "@/lib/types";
 import { AddReceiptDrawer } from "./AddReceiptDrawer";
+import type { AuthView } from "./AuthPanel";
+import { DemoIntro } from "./DemoIntro";
 import { InstallHint } from "./InstallHint";
 import { ClaimLetterDrawer } from "./ClaimLetterDrawer";
 import { ReceiptVaultModal } from "./ReceiptVaultModal";
@@ -90,12 +94,21 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
   const [claimItem, setClaimItem] = useState<TrackedItem | null>(null);
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [authView, setAuthView] = useState<AuthView>("signin");
+  const ledgerRef = useRef<HTMLDivElement>(null);
 
   const [referenceDate, setReferenceDate] = useState(initialReferenceDate);
-  const [cloudState, setCloudState] = useState<CloudConnectionState>("local");
+  const [cloudState, setCloudState] = useState<CloudConnectionState>(
+    getBackendMode() === "amplify" ? "signed_out" : "local"
+  );
+  // True while a returning user's saved session is being restored.
+  const [restoring, setRestoring] = useState(false);
   const [cloudEmail, setCloudEmail] = useState("");
   const [cloudPrefId, setCloudPrefId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  // Visitors without an account use the demo: sample purchases kept in this browser.
+  const isCloud = cloudState === "connected";
+  const isDemo = !isCloud;
   const authSeqRef = useRef(0);
   const lastOwnerKeyRef = useRef<string>("init");
   const latestPrefsRef = useRef<ReminderPreference>(prefs);
@@ -124,7 +137,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
       setSettingsOpen(false);
       setSearchQuery("");
       setActiveTab("all");
-      setCustomerName(conn.state === "local" ? "Jordan Demo" : "Customer");
+      setCustomerName(conn.state === "connected" ? "" : "Jordan Demo");
     }
     lastOwnerKeyRef.current = ownerKey;
 
@@ -148,39 +161,45 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
         setItems([]);
         setLogs([]);
         setPrefs({ ...DEFAULT_REMINDER_PREFS, email: conn.email });
-        showToast("Could not load Amplify Data records.");
+        showToast("Could not load your purchases. Check your connection and reload.");
+      } finally {
+        if (seq === authSeqRef.current) setRestoring(false);
       }
       return;
     }
-    if (conn.state === "signed_out" || conn.state === "unconfigured") {
-      // Keep cloud mode isolated from local sandbox storage
-      setCloudPrefId(null);
-      setItems([]);
-      setLogs([]);
-      setPrefs(DEFAULT_REMINDER_PREFS);
-      setEditingItem(null);
-      setVaultItem(null);
-      setClaimItem(null);
-      setRemindersOpen(false);
-      setSearchQuery("");
-      setActiveTab("all");
-      setCustomerName("Customer");
-      return;
-    }
+    // Still waiting for the sign-in settings of a returning user.
+    if (conn.state === "unconfigured" && hasStoredCloudSession()) return;
+    // No account: demo purchases live in this browser only, never in the cloud.
+    setRestoring(false);
+    setCloudPrefId(null);
     setItems(loadLocalItems());
     setPrefs(loadLocalPrefs());
     setLogs(loadLocalLogs());
   };
 
   useEffect(() => {
+    let giveUp: number | undefined;
+    if (hasStoredCloudSession()) {
+      // Never flash sample purchases at someone who has an account.
+      setRestoring(true);
+      setItems([]);
+      giveUp = window.setTimeout(() => setRestoring(false), 12_000);
+    }
     void syncDataStore();
     const onAmplifyReady = () => {
       void syncDataStore();
     };
     window.addEventListener("returnvault:amplify-ready", onAmplifyReady);
-    return () =>
+    return () => {
+      window.clearTimeout(giveUp);
       window.removeEventListener("returnvault:amplify-ready", onAmplifyReady);
+    };
   }, []);
+
+  const openAuth = (view: AuthView) => {
+    setAuthView(view);
+    setSettingsOpen(true);
+  };
 
   // Keep referenceDate current across midnight rollovers and tab wakeups
   useEffect(() => {
@@ -245,8 +264,8 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
         );
         showToast(
           isEdit
-            ? `Updated ${persisted[0].itemName} in Amplify Data.`
-            : `Saved ${persisted.length} item(s) to Amplify S3 & DynamoDB.`
+            ? `Updated ${persisted[0].itemName}.`
+            : `Saved ${persisted.length} ${persisted.length === 1 ? "item" : "items"} to your account.`
         );
         return true;
       } catch (err) {
@@ -254,16 +273,11 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
         showToast(
           err instanceof Error
             ? err.message
-            : "Failed to save purchase to AWS Amplify."
+            : "Could not save this purchase."
         );
         return false;
       }
     }
-    if (cloudState !== "local") {
-      showToast("Sign in to Amazon Cognito in Settings before saving.");
-      return false;
-    }
-
     const candidate = isEdit
       ? items.map((item) => (item.id === saved[0].id ? saved[0] : item))
       : [...saved, ...items];
@@ -313,7 +327,6 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
       }
       return;
     }
-    if (cloudState !== "local") return;
 
     const candidate = items.map((row) =>
       row.id === item.id
@@ -355,7 +368,6 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
         return false;
       }
     }
-    if (cloudState !== "local") return false;
     const candidate = items.map((row) => (row.id === item.id ? updated : row));
     const saveRes = saveLocalItems(candidate);
     if (!saveRes.ok) {
@@ -373,13 +385,14 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
   };
 
   const handleDeleteItem = async (item: TrackedItem) => {
+    if (!window.confirm(`Delete ${item.itemName}? This cannot be undone.`)) return;
     const seq = authSeqRef.current;
     if (cloudState === "connected") {
       try {
         await deleteAmplifyItem(item, items);
         if (seq !== authSeqRef.current) return;
         setItems((prev) => prev.filter((row) => row.id !== item.id));
-        showToast(`Removed ${item.itemName} from Amplify Data & S3.`);
+        showToast(`Removed ${item.itemName}.`);
       } catch (err) {
         if (seq !== authSeqRef.current) return;
         showToast(
@@ -388,7 +401,6 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
       }
       return;
     }
-    if (cloudState !== "local") return;
 
     const candidate = items.filter((row) => row.id !== item.id);
     const saveRes = saveLocalItems(candidate);
@@ -428,7 +440,6 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
       }
       return;
     }
-    if (cloudState !== "local") return;
     const res = saveLocalPrefs(next);
     if (!res.ok) {
       showToast(res.error ?? "Could not save reminder preferences.");
@@ -449,27 +460,22 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
     if (originSeq !== undefined && originSeq !== authSeqRef.current) return;
     if (cloudState === "connected") {
       setLogs((prev) => [entry, ...prev]);
-    } else if (cloudState === "local") {
+    } else {
       const candidate = [entry, ...logs];
       const res = saveLocalLogs(candidate);
       if (res.ok) {
         setLogs(candidate);
       }
-    } else {
-      return;
     }
     showToast(
       entry.status === "SENT"
-        ? `Sent SES reminder to ${entry.recipient}.`
-        : `Prepared SES reminder preview for ${entry.recipient}.`
+        ? `Sent reminder to ${entry.recipient}.`
+        : "Reminder preview ready. The demo does not send email."
     );
   };
 
   const handleResetDemo = () => {
-    if (cloudState !== "local") {
-      showToast("Sample demo re-seeding is available only in local sandbox mode.");
-      return;
-    }
+    if (isCloud) return;
     const persistedLocal = loadLocalItems();
     const restored = resetDemoSamplesOnly(persistedLocal);
     if (!restored.ok) {
@@ -480,7 +486,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
     setActiveTab("all");
     setSearchQuery("");
     setSettingsOpen(false);
-    showToast("Re-seeded 6 sample demo receipts (your custom receipts were kept).");
+    showToast("Sample purchases restored. Anything you added was kept.");
   };
 
   return (
@@ -500,12 +506,12 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <div className="flex shrink-0 items-center sm:gap-2">
             <button
               type="button"
               onClick={() => setRemindersOpen(true)}
               aria-label="Deadline reminders"
-              className="btn-interactive btn-ghost-hover inline-flex h-9 items-center gap-1 rounded px-2 text-[14px] font-medium text-[#47545C] sm:gap-1.5 sm:px-2.5"
+              className="btn-interactive btn-ghost-hover inline-flex h-11 min-w-11 items-center justify-center gap-1 rounded px-1.5 text-[14px] font-medium text-[#47545C] sm:gap-1.5 sm:px-2.5"
             >
               <Bell className="h-4 w-4" />
               <span className="hidden sm:inline">Reminders</span>
@@ -519,8 +525,8 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              aria-label="Settings and AWS Amplify architecture"
-              className="btn-interactive btn-ghost-hover inline-flex h-9 items-center gap-1.5 rounded px-2 text-[14px] font-medium text-[#47545C] sm:px-2.5"
+              aria-label="Settings and account"
+              className="btn-interactive btn-ghost-hover inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded px-2 text-[14px] font-medium text-[#47545C] sm:px-2.5"
             >
               <Settings className="h-4 w-4" />
               <span className="hidden sm:inline">Settings</span>
@@ -532,7 +538,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
                 setEditingItem(null);
                 setAddOpen(true);
               }}
-              className="btn-interactive btn-primary-hover inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[#0F766E] px-2.5 text-[13px] font-medium text-white sm:gap-1.5 sm:px-3.5 sm:text-[14px]"
+              className="btn-interactive btn-primary-hover inline-flex h-11 shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[#0F766E] px-2.5 text-[13px] font-medium text-white sm:gap-1.5 sm:px-3.5 sm:text-[14px]"
             >
               <Plus className="h-4 w-4 shrink-0" />
               <span>Add receipt</span>
@@ -543,9 +549,21 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
 
       {/* Main ledger content: opens straight into live data */}
       <main className="app-main mx-auto max-w-[1140px] px-4 py-6 sm:px-6 sm:py-8">
-        <h1 className="sr-only">ReturnVault return window and warranty ledger</h1>
+        {isDemo && !restoring ? (
+          <DemoIntro
+            canSignIn={cloudState !== "local"}
+            onTryDemo={() =>
+              ledgerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+            }
+            onCreateAccount={() => openAuth("signup")}
+            onSignIn={() => openAuth("signin")}
+          />
+        ) : (
+          <h1 className="sr-only">ReturnVault: your return windows and warranties</h1>
+        )}
 
         {/* Primary Returnable Balance Ledger Strip */}
+        <div ref={ledgerRef} className="scroll-mt-20" />
         <section
           aria-label="Returnable balance summary"
           className="rounded-lg border border-[#E2E5E0] bg-white"
@@ -601,14 +619,14 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
 
             <div className="flex flex-col justify-center p-3.5 sm:p-5 lg:p-6">
               <p className="text-[13px] font-medium text-[#5E6B73]">
-                Vaulted
+                Receipts
               </p>
               <p className="mt-1 text-[18px] font-semibold tracking-[-0.02em] text-[#12191C] tabular sm:text-[22px]">
                 {metrics.vaultedReceiptsCount}{" "}
                 {metrics.vaultedReceiptsCount === 1 ? "copy" : "copies"}
               </p>
               <p className="mt-0.5 text-[13px] text-[#5E6B73]">
-                Unfaded archive
+                Saved copies
               </p>
             </div>
           </div>
@@ -641,7 +659,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
                   onClick={() => setRemindersOpen(true)}
                   className="btn-interactive btn-ghost-hover rounded px-2.5 py-1.5 text-[13px] font-medium text-[#BE123C]"
                 >
-                  Send SES reminder
+                  See reminder
                 </button>
               </div>
             </div>
@@ -757,11 +775,19 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
           {filteredItems.length === 0 ? (
             <div className="px-6 py-12 text-center">
               <p className="text-[15px] font-medium text-[#12191C]">
-                No matching items in this view
+                {restoring
+                  ? "Loading your purchases..."
+                  : items.length === 0
+                    ? "No purchases yet"
+                    : "No matching items in this view"}
               </p>
-              <p className="mt-1 text-[13px] text-[#5E6B73]">
-                Try switching filters or add a new receipt photo or order email.
-              </p>
+              {!restoring && (
+                <p className="mt-1 text-[13px] text-[#5E6B73]">
+                  {items.length === 0
+                    ? "Add a receipt photo or paste an order email to start."
+                    : "Try another filter or a different search."}
+                </p>
+              )}
             </div>
           ) : (
             <ul className="divide-y divide-[#E2E5E0]">
@@ -897,18 +923,18 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
                     </div>
 
                     {/* Row Quick Actions */}
-                    <div className="flex flex-wrap items-center justify-start gap-1.5 border-t border-[#ECEEEB] pt-2.5 md:flex-nowrap md:justify-end md:border-t-0 md:pt-0">
+                    <div className="flex flex-wrap items-center justify-start gap-1 border-t border-[#ECEEEB] pt-2.5 md:flex-nowrap md:gap-1.5 md:justify-end md:border-t-0 md:pt-0">
                       <button
                         type="button"
                         onClick={() => setVaultItem(item)}
-                        className="btn-interactive btn-secondary-hover whitespace-nowrap rounded border border-[#E2E5E0] bg-white px-2.5 py-1.5 text-[13px] font-medium text-[#12191C]"
+                        className="btn-interactive btn-secondary-hover whitespace-nowrap rounded border border-[#E2E5E0] bg-white px-2 py-2.5 text-[13px] md:px-2.5 md:py-1.5 font-medium text-[#12191C]"
                       >
                         Receipt
                       </button>
                       <button
                         type="button"
                         onClick={() => setClaimItem(item)}
-                        className="btn-interactive btn-secondary-hover whitespace-nowrap rounded border border-[#E2E5E0] bg-white px-2.5 py-1.5 text-[13px] font-medium text-[#0F766E]"
+                        className="btn-interactive btn-secondary-hover whitespace-nowrap rounded border border-[#E2E5E0] bg-white px-2 py-2.5 text-[13px] md:px-2.5 md:py-1.5 font-medium text-[#0F766E]"
                       >
                         Claim letter
                       </button>
@@ -925,7 +951,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
                             ? `Restore ${item.itemName} to active`
                             : `Mark ${item.itemName} as returned`
                         }
-                        className="btn-interactive btn-ghost-hover flex h-8 w-8 items-center justify-center rounded text-[#47545C]"
+                        className="btn-interactive btn-ghost-hover flex h-11 w-11 items-center justify-center rounded md:h-8 md:w-8 text-[#47545C]"
                       >
                         {item.status === "RETURNED" ? (
                           <RotateCcw className="h-4 w-4" />
@@ -941,7 +967,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
                         }}
                         title="Edit purchase"
                         aria-label={`Edit ${item.itemName}`}
-                        className="btn-interactive btn-ghost-hover flex h-8 w-8 items-center justify-center rounded text-[#47545C]"
+                        className="btn-interactive btn-ghost-hover flex h-11 w-11 items-center justify-center rounded md:h-8 md:w-8 text-[#47545C]"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -950,7 +976,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
                         onClick={() => handleDeleteItem(item)}
                         title="Delete purchase"
                         aria-label={`Delete ${item.itemName}`}
-                        className="btn-interactive btn-ghost-hover flex h-8 w-8 items-center justify-center rounded text-[#5E6B73]"
+                        className="btn-interactive btn-ghost-hover flex h-11 w-11 items-center justify-center rounded md:h-8 md:w-8 text-[#5E6B73]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -965,9 +991,13 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
         {/* Quiet archival footer */}
         <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[13px] text-[#5E6B73]">
           <p>
-            ReturnVault · AWS Amplify Gen 2 MVP (Auth, Data, S3 Vault, Bedrock, SES)
+            ReturnVault runs on AWS Amplify. AI reading and letters use OpenAI.
           </p>
-          <p>Local sandbox mode with synthetic demo receipts</p>
+          <p>
+            {isCloud
+              ? `Signed in as ${cloudEmail}`
+              : "Demo with made-up purchases, saved only in this browser"}
+          </p>
         </footer>
       </main>
 
@@ -976,6 +1006,7 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
         key={`add-${cloudState}-${cloudEmail}`}
         open={addOpen}
         editingItem={editingItem}
+        isCloud={isCloud}
         onClose={() => {
           setAddOpen(false);
           setEditingItem(null);
@@ -1002,12 +1033,14 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
         item={claimItem}
         referenceDate={referenceDate}
         defaultCustomerName={customerName}
+        isCloud={isCloud}
         onClose={() => setClaimItem(null)}
       />
 
       <RemindersDrawer
         key={`rem-${cloudState}-${cloudEmail}`}
         open={remindersOpen}
+        isCloud={isCloud}
         reminders={upcomingReminders}
         prefs={prefs}
         logs={logs}
@@ -1022,6 +1055,8 @@ export function ReturnVaultApp({ initialReferenceDate }: ReturnVaultAppProps) {
         open={settingsOpen}
         cloudState={cloudState}
         cloudEmail={cloudEmail}
+        authView={authView}
+        onChangeAuthView={setAuthView}
         onAuthChanged={() => void syncDataStore()}
         customerName={customerName}
         onChangeCustomerName={setCustomerName}

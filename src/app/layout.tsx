@@ -14,7 +14,7 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: "ReturnVault | Return window and warranty tracker",
   description:
-    "Track return deadlines, store unfaded receipts in AWS Amplify, get SES reminders before windows close, and draft one-click return or warranty claim letters.",
+    "Snap a receipt or paste an order email. ReturnVault tracks return and warranty deadlines, reminds you in time, and writes the return or warranty letter.",
   applicationName: "ReturnVault",
   manifest: "/manifest.webmanifest",
   appleWebApp: {

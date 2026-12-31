@@ -39,7 +39,6 @@ import {
   encodePacket,
   normalizeLabel,
   officialUrl,
-  packetFragment,
   parseProductLabel,
 } from "./registration-packet";
 import { handleRegistration } from "../../amplify/functions/extract-receipt/registration";
@@ -117,14 +116,11 @@ describe("product labels and registration packets", () => {
     expect(p).toMatchObject({
       firstName: "Jamie", lastName: "Rivera", email: "jamie@example.com",
       phone: "201-555-0100", address1: "1 Test Street",
-      brand: "Sony", modelNumber: "WH-1000XM5", serialNumber: "SN-XM5-4471902",
-      purchaseDate: item.purchaseDate, store: "Best Buy", price: "349.99",
-      orderNumber: "BBY01-806944210",
+      brand: "Demo Audio Co.", modelNumber: "H-100", serialNumber: "SN-H100-4471902",
+      purchaseDate: item.purchaseDate, store: "Demo Electronics", price: "349.99",
+      orderNumber: "DE-806944210",
     });
     expect(JSON.parse(encodePacket(p)).rv).toBe(1);
-    const url = new URL(packetFragment("https://example.com/register", { ...p, firstName: "Zoë" }));
-    const encoded = url.hash.slice(4);
-    expect(JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")).f.firstName).toBe("Zoë");
   });
 
   it("accepts only official HTTPS domains", () => {
@@ -187,6 +183,28 @@ describe("registration AI backend", () => {
     });
     expect(third.cached).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Shared links expire, so a mistake cannot stay forever.
+    const saved = JSON.parse(Array.from(store.values())[0]);
+    expect(saved.expires).toBeGreaterThan(Date.now());
+    expect(saved.expires).toBeLessThan(Date.now() + 31 * 86_400_000);
+  });
+
+  it("never shares a link found on a website the user typed", async () => {
+    const before = store.size;
+    const reply = (site: string) => response(
+      { registrationUrl: `https://${site}/register`, sourceUrl: `https://${site}/register` },
+      [`https://${site}/register`]
+    );
+    fetchMock.mockResolvedValueOnce(reply("lookalike-site.com"));
+    const attacker = await call("registration-link", { brand: "Zyxbrand", domain: "lookalike-site.com" });
+    expect(attacker.registrationUrl).toBe("https://lookalike-site.com/register");
+    expect(store.size).toBe(before);
+
+    fetchMock.mockResolvedValueOnce(reply("zyxbrand.com"));
+    const victim = await call("registration-link", { brand: "Zyxbrand", domain: "zyxbrand.com" });
+    expect(victim.cached).toBeUndefined();
+    expect(victim.registrationUrl).toBe("https://zyxbrand.com/register");
   });
 
   it("rejects registration URLs outside the official domain", async () => {

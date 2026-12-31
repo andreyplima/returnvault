@@ -314,16 +314,6 @@ export function encodePacket(p: RegistrationPacket): string {
   return JSON.stringify({ rv: 1, f });
 }
 
-export function packetFragment(url: string, p: RegistrationPacket): string {
-  const bytes = new TextEncoder().encode(encodePacket(p));
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-  const b64 = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const u = new URL(url);
-  u.hash = "rv=" + b64;
-  return u.toString();
-}
-
 export function normalizeLabel(v: unknown, normalizeConfidence = true): LabelResult["fields"] {
   const o = objectValue(v);
   const out = {} as LabelResult["fields"];

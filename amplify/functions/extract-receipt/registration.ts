@@ -9,6 +9,7 @@ import { isIP } from "node:net";
 import type { AIResult } from "../shared/types";
 import { loadReceiptImage, type ImageArguments, type ImageEvent } from "../shared/images";
 import { generateStructured, nullable, objectSchema } from "../shared/openai";
+import { countUsage } from "../shared/usage";
 import {
   LABEL_FIELDS,
   brandKey,
@@ -46,6 +47,7 @@ function meta(r: AIResult): { model: string; usage?: AIResult["usage"] } {
 async function scanLabel(event: RegistrationEvent) {
   if (!event.arguments.imagePath) throw new Error("No product label image was provided.");
   const image = await loadReceiptImage(event);
+  await countUsage(event.identity?.sub, "ai");
   const field = objectSchema({
     value: nullable("string"),
     confidence: { type: "number", description: "0 to 1" },
@@ -66,7 +68,7 @@ async function scanLabel(event: RegistrationEvent) {
   return { ...r.data, engine: r.engine, ...meta(r) };
 }
 
-async function prepare(payload: Record<string, unknown>) {
+async function prepare(payload: Record<string, unknown>, sub?: string) {
   const input = {
     itemName: textValue(payload.itemName),
     category: textValue(payload.category),
@@ -75,6 +77,7 @@ async function prepare(payload: Record<string, unknown>) {
     brand: textValue(payload.brand),
     modelNumber: textValue(payload.modelNumber),
   };
+  await countUsage(sub, "ai");
   const r = await generateStructured(
     {
       name: "prepare_registration",
@@ -119,15 +122,23 @@ async function prepare(payload: Record<string, unknown>) {
   return { ...r.data, ...meta(r) };
 }
 
-function cacheKey(brand: string, domain: string): string {
-  const canonicalBrand = knownBrand(brand)?.brand ?? brand;
-  const hash = createHash("sha256").update(brandKey(canonicalBrand)).digest("hex");
-  return "registration-url-cache/" + hash + ".json";
+/**
+ * One person's search must never decide the link another person sees. A result
+ * is shared only when it came from the official website on our own brand list.
+ * Anything found on a website the user typed returns null here, so it goes back
+ * to that user alone and is not stored on the server.
+ */
+function sharedCacheKey(brand: string, domain: string): string | null {
+  const known = knownBrand(brand);
+  if (!known?.domain || known.domain !== domain) return null;
+  const hash = createHash("sha256").update(brandKey(known.brand) + "|" + domain).digest("hex");
+  return "registration-url-cache/v2-" + hash + ".json";
 }
 
-async function readCache(key: string, domain: string): Promise<LinkResult | null> {
+async function readCache(key: string | null, domain: string): Promise<LinkResult | null> {
+  if (!key) return null;
   const mem = memoryCache.get(key);
-  if (mem && mem.expires > Date.now() && (mem.value.registrationUrl || mem.value.domain === domain)) {
+  if (mem && mem.expires > Date.now()) {
     return { ...mem.value, cached: true };
   }
   const bucket = process.env.RECEIPT_VAULT_BUCKET_NAME;
@@ -139,14 +150,12 @@ async function readCache(key: string, domain: string): Promise<LinkResult | null
     const raw = await obj.Body?.transformToString();
     if (!raw) return null;
     const data = objectValue(JSON.parse(raw));
-    const expires = data.expires === null ? Infinity : data.expires;
+    const expires = data.expires;
     if (typeof expires !== "number" || expires <= Date.now()) return null;
     const v = objectValue(data.value);
-    const cachedDomain = normalizeDomain(v.domain);
-    if (!cachedDomain) return null;
-    if (!v.registrationUrl && cachedDomain !== domain) return null;
-    const registrationUrl = officialUrl(v.registrationUrl, cachedDomain);
-    const sourceUrl = officialUrl(v.sourceUrl, cachedDomain);
+    if (normalizeDomain(v.domain) !== domain) return null;
+    const registrationUrl = officialUrl(v.registrationUrl, domain);
+    const sourceUrl = officialUrl(v.sourceUrl, domain);
     if (v.registrationUrl && (!registrationUrl || !sourceUrl)) return null;
     const value: LinkResult = {
       registrationUrl,
@@ -154,7 +163,7 @@ async function readCache(key: string, domain: string): Promise<LinkResult | null
       origin: registrationUrl
         ? v.origin === "official-site" ? "official-site" : "web-search"
         : "none",
-      domain: cachedDomain,
+      domain,
       ...(typeof v.message === "string" ? { message: v.message } : {}),
     };
     memoryCache.set(key, { expires, value });
@@ -164,8 +173,9 @@ async function readCache(key: string, domain: string): Promise<LinkResult | null
   }
 }
 
-async function writeCache(key: string, value: LinkResult): Promise<void> {
-  const expires = value.registrationUrl ? Infinity : Date.now() + DAY;
+async function writeCache(key: string | null, value: LinkResult): Promise<void> {
+  if (!key) return;
+  const expires = Date.now() + (value.registrationUrl ? 30 : 1) * DAY;
   const clean: LinkResult = {
     registrationUrl: value.registrationUrl,
     sourceUrl: value.sourceUrl,
@@ -182,7 +192,7 @@ async function writeCache(key: string, value: LinkResult): Promise<void> {
       new PutObjectCommand({
         Bucket: bucket,
         Key: key,
-        Body: JSON.stringify({ expires: Number.isFinite(expires) ? expires : null, value: clean }),
+        Body: JSON.stringify({ expires, value: clean }),
         ContentType: "application/json",
       }),
       { abortSignal: AbortSignal.timeout(2000) }
@@ -319,29 +329,25 @@ async function fallbackOfficialSite(brand: string, domain: string): Promise<Link
   };
 }
 
-async function findRegistration(payload: Record<string, unknown>): Promise<LinkResult> {
+async function findRegistration(payload: Record<string, unknown>, sub?: string): Promise<LinkResult> {
   const brand = textValue(payload.brand, 100);
   if (!brand) throw new Error("Enter the product brand first.");
   const curated = curatedLink(brand);
   if (curated) return curated;
 
   const known = knownBrand(brand);
-  const exactKnown =
-    known && (brandKey(known.brand) === brandKey(brand) || Boolean(knownBrand(brand))) 
-      ? known
-      : null;
-  const requested = normalizeDomain(payload.domain);
-  const domain = exactKnown?.domain || requested;
+  const domain = known?.domain || normalizeDomain(payload.domain);
   if (!domain) {
     return {
       registrationUrl: null, sourceUrl: null, origin: "none", domain: null,
       message: "Enter the brand's official website to search for its registration page.",
     };
   }
-  const name = exactKnown?.brand ?? brand;
-  const key = cacheKey(name, domain);
+  const name = known?.brand ?? brand;
+  const key = sharedCacheKey(brand, domain);
   const cached = await readCache(key, domain);
   if (cached) return cached;
+  await countUsage(sub, "ai");
 
   let sources: string[] = [];
   try {
@@ -399,23 +405,23 @@ async function findRegistration(payload: Record<string, unknown>): Promise<LinkR
   }
 }
 
-async function lookupRegistration(payload: Record<string, unknown>): Promise<LinkResult> {
+async function lookupRegistration(payload: Record<string, unknown>, sub?: string): Promise<LinkResult> {
   if (payload.fallback === true) {
     const brand = textValue(payload.brand, 100);
     const curated = curatedLink(brand);
     if (curated) return curated;
     const domain = knownBrand(brand)?.domain || normalizeDomain(payload.domain);
     if (!brand || !domain) throw new Error("Enter the brand's official website.");
-    const cached = await readCache(cacheKey(knownBrand(brand)?.brand ?? brand, domain), domain);
+    const key = sharedCacheKey(brand, domain);
+    const cached = await readCache(key, domain);
     if (cached) return cached;
+    await countUsage(sub, "ai");
     const value = await fallbackOfficialSite(brand, domain);
-    if (value.registrationUrl) {
-      await writeCache(cacheKey(knownBrand(brand)?.brand ?? brand, domain), value);
-    }
+    if (value.registrationUrl) await writeCache(key, value);
     return value;
   }
   try {
-    return await findRegistration(payload);
+    return await findRegistration(payload, sub);
   } catch (err) {
     if (err instanceof Error && err.message === "WEB_SEARCH_FAILED") {
       return {
@@ -448,6 +454,7 @@ async function review(event: RegistrationEvent, payload: Record<string, unknown>
     )
   );
   images.push(...loaded);
+  await countUsage(event.identity?.sub, "ai");
 
   const r = await generateStructured(
     {
@@ -507,13 +514,14 @@ export async function handleRegistration(event: RegistrationEvent): Promise<Reco
   } catch {
     throw new Error("Invalid registration data.");
   }
+  const sub = event.identity?.sub;
   switch (event.arguments.sourceType) {
     case "label":
       return await scanLabel(event);
     case "prepare":
-      return await prepare(payload);
+      return await prepare(payload, sub);
     case "registration-link":
-      return { ...(await lookupRegistration(payload)) };
+      return { ...(await lookupRegistration(payload, sub)) };
     case "review":
       return await review(event, payload);
     default:

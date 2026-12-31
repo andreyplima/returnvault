@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy } from "lucide-react";
 import type { TrackedItem } from "@/lib/types";
+import { SAMPLE_REGISTRATION_PATH } from "@/lib/registration";
 import {
   PACKET_FIELDS,
   buildPacket,
@@ -10,7 +11,6 @@ import {
   encodePacket,
   isHttpPacketUrl,
   knownBrand,
-  packetFragment,
   packetText,
   parseLabelData,
   type AIMeta,
@@ -22,6 +22,7 @@ import {
 import {
   copyRegistrationText,
   findRegistrationLink,
+  isDailyLimitMessage,
   isRegistrationCloud,
   loadRegistrationProfile,
   prepareProduct,
@@ -126,12 +127,7 @@ export function RegistrationAssistant({
     setCalls([]);
     setStatus("Preparing registration...");
     try {
-      let pr: LoadedProfile;
-      try {
-        pr = await loadRegistrationProfile({ name: ownerName, email: ownerEmail });
-      } catch (e) {
-        throw e;
-      }
+      const pr = await loadRegistrationProfile({ name: ownerName, email: ownerEmail });
       if (gen !== generation.current) return;
       setProfile(pr);
       const current = { ...latestItem.current, serialNumber: serialDraft.trim() || null };
@@ -150,9 +146,12 @@ export function RegistrationAssistant({
             modelNumber: prepared.modelNumber || next.modelNumber,
           };
           suggestedDomain = prepared.officialDomain;
-        } catch {
+        } catch (err) {
           if (gen !== generation.current) return;
-          setError("AI could not prepare the packet. The saved receipt and label details are shown instead.");
+          const reason = err instanceof Error && isDailyLimitMessage(err.message)
+            ? err.message
+            : "AI could not prepare the packet.";
+          setError(reason + " The saved receipt and label details are shown instead.");
         }
       }
       if (gen !== generation.current) return;
@@ -161,7 +160,13 @@ export function RegistrationAssistant({
       setLink(null);
 
       const curated = curatedLink(next.brand);
-      if (curated) {
+      if (latestItem.current.registrationUrl === SAMPLE_REGISTRATION_PATH) {
+        setLink({
+          registrationUrl: window.location.origin + SAMPLE_REGISTRATION_PATH,
+          sourceUrl: null,
+          origin: "curated",
+        });
+      } else if (curated) {
         setLink(curated);
       } else {
         await findLink(next.brand, suggestedDomain || knownBrand(next.brand)?.domain || null, gen);
@@ -225,14 +230,14 @@ export function RegistrationAssistant({
     }
   };
 
-  const openBrand = async (newTab: boolean) => {
-    if (!packet || !link?.registrationUrl || !isHttpPacketUrl(link.registrationUrl)) return;
+  const isSamplePage = Boolean(link?.registrationUrl?.endsWith(SAMPLE_REGISTRATION_PATH));
+
+  const openBrand = async () => {
+    if (!packet || !link?.registrationUrl) return;
+    if (!isSamplePage && !isHttpPacketUrl(link.registrationUrl)) return;
     // Copy synchronously as part of the click so the browser allows clipboard access.
     const copying = copyRegistrationText(encodePacket(packet));
-    const url = packetFragment(link.registrationUrl, packet);
-    if (newTab) {
-      window.open(url, "_blank", "noopener,noreferrer");
-    }
+    window.open(link.registrationUrl, "_blank", "noopener,noreferrer");
     const ok = await copying;
     setCopied(ok ? "autofill" : "");
   };
@@ -283,8 +288,8 @@ export function RegistrationAssistant({
             {link?.registrationUrl ? (
               <div className="space-y-1 break-words">
                 <p className="font-medium text-[#12191C]">
-                  Official registration page
-                  {link.cached ? " (cached)" : link.origin === "curated" ? " (from ReturnVault brand list)" : ""}
+                  {isSamplePage ? "Practice registration page (made-up brand)" : "Official registration page"}
+                  {isSamplePage ? "" : link.cached ? " (cached)" : link.origin === "curated" ? " (from ReturnVault brand list)" : ""}
                 </p>
                 <a href={link.registrationUrl} target="_blank" rel="noopener noreferrer" className="block break-all text-[#0F766E] underline">
                   {link.registrationUrl}
@@ -382,7 +387,7 @@ export function RegistrationAssistant({
                 {copied === "autofill" ? "Autofill packet copied" : "Copy autofill packet"}
               </button>
               {link?.registrationUrl && (
-                <button type="button" className={secondary} onClick={() => void openBrand(true)}>
+                <button type="button" className={secondary} onClick={() => void openBrand()}>
                   Open brand page for autofill
                 </button>
               )}
@@ -475,7 +480,7 @@ export function RegistrationAssistant({
                   </div>
                 ) : (
                   <button type="button" className={secondary} onClick={() => setConfirming(true)}>
-                    I submitted it — mark registration as done
+                    I submitted it. Mark registration as done
                   </button>
                 )}
               </div>

@@ -2,7 +2,7 @@ import { generateClient } from "aws-amplify/data";
 import { fetchAuthSession, fetchUserAttributes, updateUserAttributes } from "aws-amplify/auth";
 import { remove, uploadData } from "aws-amplify/storage";
 import type { Schema } from "../../amplify/data/resource";
-import { getBackendMode } from "./data-adapter";
+import { getBackendMode, hasStoredCloudSession } from "./data-adapter";
 import { withTimeout } from "./browser-ocr";
 import {
   EMPTY_PROFILE,
@@ -10,6 +10,7 @@ import {
   curatedLink,
   knownBrand,
   brandKey,
+  normalizeDomain,
   objectValue,
   splitName,
   textValue,
@@ -48,6 +49,11 @@ async function cloudIdentity() {
   }
 }
 
+/** Server messages about the daily limit are written for people, so show them. */
+export function isDailyLimitMessage(message: string): boolean {
+  return /daily limit/i.test(message);
+}
+
 export async function isRegistrationCloud(): Promise<boolean> {
   return Boolean(await cloudIdentity());
 }
@@ -68,7 +74,10 @@ export async function loadRegistrationProfile(
 ): Promise<LoadedProfile> {
   const auth = await cloudIdentity();
   if (!auth) {
-    if (getBackendMode() === "amplify") throw new Error("Sign in to use registration settings.");
+    // Never show demo details to someone whose sign-in just failed to load.
+    if (getBackendMode() === "amplify" && hasStoredCloudSession()) {
+      throw new Error("Sign in again to use your registration details.");
+    }
     let stored: Record<string, unknown> | null = null;
     try {
       const raw = window.localStorage.getItem("returnvault:registration-profile:demo");
@@ -125,7 +134,6 @@ export async function saveRegistrationProfile(profile: LoadedProfile): Promise<v
     lastName: profile.lastName.trim(),
   };
   if (!auth) {
-    if (getBackendMode() === "amplify") throw new Error("Sign in to save your profile.");
     window.localStorage.setItem(
       "returnvault:registration-profile:demo",
       JSON.stringify(payload)
@@ -251,8 +259,11 @@ export async function scanProductLabel(
     try {
       onProgress("Reading product label...");
       return await invoke<LabelResult>("label", {}, [file]);
-    } catch {
-      fallbackReason = "Cloud scanning was unavailable. ";
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      fallbackReason = isDailyLimitMessage(message)
+        ? message + " "
+        : "AI label reading was unavailable. ";
     }
   }
   onProgress("Reading product label on this device...");
@@ -307,7 +318,12 @@ export async function findRegistrationLink(
       message: "Sign in to search for this brand's official registration page.",
     };
   }
-  const key = "returnvault:registration-link:" + brandKey(knownBrand(brand)?.brand ?? brand);
+  // The link depends on the website searched, so the website is part of the key.
+  const known = knownBrand(brand);
+  const key =
+    "returnvault:registration-link:v2:" +
+    brandKey(known?.brand ?? brand) + ":" +
+    (known?.domain || normalizeDomain(domain) || "any");
   try {
     const raw = window.localStorage.getItem(key);
     if (raw) {
@@ -323,10 +339,11 @@ export async function findRegistrationLink(
       brand,
       domain: domain ?? null,
     });
-  } catch {
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "";
     result = {
       registrationUrl: null, sourceUrl: null, origin: "none",
-      message: "Web search is unavailable right now.",
+      message: isDailyLimitMessage(message) ? message : "Web search is unavailable right now.",
     };
   }
   if (result.origin === "none" && result.message === "Web search is unavailable right now.") {
@@ -348,7 +365,7 @@ export async function findRegistrationLink(
       window.localStorage.setItem(
         key,
         JSON.stringify({
-          expires: (result.registrationUrl ? Number.MAX_SAFE_INTEGER : Date.now() + 86400000),
+          expires: Date.now() + (result.registrationUrl ? 30 : 1) * 86400000,
           value,
         })
       );

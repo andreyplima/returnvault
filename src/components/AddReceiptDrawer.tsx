@@ -17,7 +17,7 @@ import {
   SAMPLE_RECEIPT_PHOTO_NAME,
   SAMPLE_RECEIPT_PHOTO_PATH,
 } from "@/lib/sample-data";
-import { suggestRegistrationForNewItem } from "@/lib/registration";
+import { getItemModel, suggestRegistrationForNewItem } from "@/lib/registration";
 import { ProductLabelScan } from "./ProductLabelScan";
 import { parseLabelData } from "@/lib/registration-packet";
 import type {
@@ -49,7 +49,7 @@ const CLOUD_TIMEOUT_MS = 29_000;
 
 function cloudAttempt<T>(task: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Cloud extraction timed out.")), CLOUD_TIMEOUT_MS);
+    const timer = setTimeout(() => reject(new Error("AI reading took too long.")), CLOUD_TIMEOUT_MS);
     task.then(
       (value) => {
         clearTimeout(timer);
@@ -63,6 +63,11 @@ function cloudAttempt<T>(task: Promise<T>): Promise<T> {
   });
 }
 
+function cloudIssueNote(err: unknown): string {
+  const message = err instanceof Error ? err.message : "";
+  return /daily limit/i.test(message) ? message + " " : "AI reading is unavailable right now. ";
+}
+
 function usableCloudResult(data: ExtractedReceipt): boolean {
   return Boolean(
     data &&
@@ -74,6 +79,7 @@ function usableCloudResult(data: ExtractedReceipt): boolean {
 
 interface AddReceiptDrawerProps {
   open: boolean;
+  isCloud: boolean;
   editingItem: TrackedItem | null;
   onClose: () => void;
   onSaveItems: (items: TrackedItem[], isEdit: boolean) => Promise<boolean> | boolean;
@@ -89,12 +95,19 @@ const CATEGORIES = [
   "General",
 ];
 
+/** Keeps the scanned label details and the edited model number together. */
+function withModel(labelData: string | null | undefined, model: string | null | undefined) {
+  const values = { ...parseLabelData(labelData), modelNumber: (model ?? "").trim() };
+  return Object.values(values).some(Boolean) ? JSON.stringify(values) : null;
+}
+
 function makeKey(): string {
   return `row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
 export function AddReceiptDrawer({
   open,
+  isCloud,
   editingItem,
   onClose,
   onSaveItems,
@@ -161,7 +174,7 @@ export function AddReceiptDrawer({
           warrantyReason: "",
           serialNumber: editingItem.serialNumber ?? "",
           labelData: editingItem.labelData ?? null,
-          modelNumber: parseLabelData(editingItem.labelData).modelNumber || null,
+          modelNumber: getItemModel(editingItem) || null,
         },
       ]);
     } else {
@@ -190,15 +203,13 @@ export function AddReceiptDrawer({
   }, [open, onClose]);
 
   const applyExtraction = (data: ExtractedReceipt) => {
-    setStoreName(data.storeName);
-    setOrderNumber(data.orderNumber);
     const needsReview =
       data.extractionEngine === "browser-ocr" ||
       data.extractionEngine === "openai" ||
       data.extractionEngine === "bedrock";
     setStoreName(data.storeName || "");
     setOrderNumber(data.orderNumber || "");
-    setPurchaseDate(data.purchaseDate || (needsReview ? "" : todayIso()));
+    setPurchaseDate(data.purchaseDate || "");
     setReview(
       needsReview
         ? {
@@ -234,7 +245,7 @@ export function AddReceiptDrawer({
     );
   };
 
-  const applyLocalReview = (data: ExtractedReceipt, usedCloud: boolean, email = false) => {
+  const applyLocalReview = (data: ExtractedReceipt, cloudIssue: string, email = false) => {
     const note = email
       ? "Read from your order email on this device."
       : "Read from your photo on this device.";
@@ -242,7 +253,7 @@ export function AddReceiptDrawer({
       ...data,
       extractionEngine: "browser-ocr",
       confidenceNote:
-        (usedCloud ? "Cloud extraction is unavailable right now. " : "") +
+        cloudIssue +
         note +
         " Compare the details with your receipt and correct anything that is wrong. Missing values were left empty.",
       items:
@@ -277,28 +288,17 @@ export function AddReceiptDrawer({
     setProgress(null);
     setReceiptPreviewUrl(previewUrl);
     setReceiptFileName(fileName);
-    const amplify = process.env.NEXT_PUBLIC_BACKEND_MODE === "amplify";
+    let cloudIssue = "";
     try {
       if (isSampleDemo) {
-        let json: ExtractedReceipt | null = null;
-        if (!amplify) {
-          const res = await fetch("/api/extract", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ sourceType: "photo", fileName, isSampleDemo }),
-          }).catch(() => null);
-          if (res && res.ok) json = (await res.json()) as ExtractedReceipt;
-        }
-        if (!json) {
-          const { parseReceiptPhotoLocally, withRegistrationSuggestions } = await import("@/lib/extractor");
-          json = withRegistrationSuggestions(parseReceiptPhotoLocally(fileName, true));
-        }
+        const { parseReceiptPhotoLocally, withRegistrationSuggestions } = await import("@/lib/extractor");
+        const json = withRegistrationSuggestions(parseReceiptPhotoLocally(fileName, true));
         if (seq === requestRef.current) applyExtraction(json);
         return;
       }
 
-      if (amplify) {
-        setProgress({ label: "Trying cloud extraction...", percent: null });
+      if (isCloud) {
+        setProgress({ label: "Reading with AI...", percent: null });
         try {
           const json = await cloudAttempt(
             import("@/lib/data-adapter").then(({ invokeAmplifyExtract }) =>
@@ -310,11 +310,11 @@ export function AddReceiptDrawer({
               })
             )
           );
-          if (!usableCloudResult(json)) throw new Error("Cloud extraction returned no items.");
+          if (!usableCloudResult(json)) throw new Error("AI found no items.");
           if (seq === requestRef.current) applyExtraction(json);
           return;
-        } catch {
-          // Continue with on-device OCR below.
+        } catch (err) {
+          cloudIssue = cloudIssueNote(err); // Continue with on-device reading below.
         }
       }
       if (seq !== requestRef.current) return;
@@ -327,7 +327,7 @@ export function AddReceiptDrawer({
       const json = await extractReceiptInBrowser(source, (p) => {
         if (seq === requestRef.current) setProgress(p);
       });
-      if (seq === requestRef.current) applyLocalReview(json, amplify);
+      if (seq === requestRef.current) applyLocalReview(json, cloudIssue);
     } catch (err) {
       if (seq !== requestRef.current) return;
       setErrorMessage(
@@ -383,21 +383,21 @@ export function AddReceiptDrawer({
     const seq = ++requestRef.current;
     setExtracting(true);
     setErrorMessage("");
-    const amplify = process.env.NEXT_PUBLIC_BACKEND_MODE === "amplify";
+    let cloudIssue = "";
     try {
-      if (amplify) {
-        setProgress({ label: "Trying cloud extraction...", percent: null });
+      if (isCloud) {
+        setProgress({ label: "Reading with AI...", percent: null });
         try {
           const json = await cloudAttempt(
             import("@/lib/data-adapter").then(({ invokeAmplifyExtract }) =>
               invokeAmplifyExtract({ sourceType: "email", emailText: text })
             )
           );
-          if (!usableCloudResult(json)) throw new Error("Cloud extraction returned no items.");
+          if (!usableCloudResult(json)) throw new Error("AI found no items.");
           if (seq === requestRef.current) applyExtraction(json);
           return;
-        } catch {
-          // Fall back to the on-device parser.
+        } catch (err) {
+          cloudIssue = cloudIssueNote(err); // Continue with the on-device parser.
         }
       }
       const { parseReceiptText } = await import("@/lib/receipt-ocr-parser");
@@ -420,7 +420,7 @@ export function AddReceiptDrawer({
           });
         }
       }
-      if (seq === requestRef.current) applyLocalReview(json, amplify, true);
+      if (seq === requestRef.current) applyLocalReview(json, cloudIssue, true);
     } catch (err) {
       if (seq === requestRef.current) {
         setErrorMessage(
@@ -494,7 +494,7 @@ export function AddReceiptDrawer({
 
       return {
         ...registration,
-        labelData: row.labelData ?? null,
+        labelData: withModel(row.labelData, row.modelNumber),
         id: editingItem ? editingItem.id : `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         storeName: storeName.trim(),
         orderNumber: orderNumber.trim(),
@@ -515,16 +515,7 @@ export function AddReceiptDrawer({
             ? editingItem.receiptImagePath
             : undefined,
         receiptFileName: receiptFileName,
-        notes: [
-          notes.trim(),
-          row.modelNumber &&
-          row.modelNumber !== row.serialNumber.trim() &&
-          !notes.includes(row.modelNumber)
-            ? "Model: " + row.modelNumber
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" · "),
+        notes: notes.trim(),
         createdAt: editingItem ? editingItem.createdAt : nowIso,
       };
     });
@@ -534,7 +525,7 @@ export function AddReceiptDrawer({
       onClose();
     } else {
       setErrorMessage(
-        "Could not save purchase (storage full or cloud error). Your draft is still here."
+        "Could not save this purchase. Your draft is still here, so you can try again."
       );
     }
   };
@@ -626,7 +617,6 @@ export function AddReceiptDrawer({
                       ref={fileInputRef}
                       type="file"
                       accept="image/*"
-                      capture="environment"
                       className="sr-only"
                       onChange={(e) => {
                         handleFileSelected(e.target.files?.[0]);
@@ -654,7 +644,7 @@ export function AddReceiptDrawer({
                             : "Snap or upload a receipt photo"}
                         </p>
                         <p className="mt-0.5 text-[13px] text-[#5E6B73]">
-                          Stored with your purchase. We read the store, date, and items from the photo when possible.
+                          {isCloud ? "Take a photo or pick a saved one." : "Take a photo or pick a saved one. In the demo it is read on this device and stays here."} We read the store, date, and items from the photo when possible.
                         </p>
                         <div className="mt-3 flex flex-wrap items-center gap-2">
                           <button
@@ -672,7 +662,7 @@ export function AddReceiptDrawer({
                             className="btn-interactive btn-ghost-hover inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[13px] font-medium text-[#0F766E]"
                           >
                             <Sparkles className="h-3.5 w-3.5" />
-                            Try sample Target receipt
+                            Try a sample receipt
                           </button>
                         </div>
                       </div>
@@ -705,7 +695,7 @@ export function AddReceiptDrawer({
                         className="btn-interactive btn-ghost-hover inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-[13px] font-medium text-[#0F766E]"
                       >
                         <Sparkles className="h-3.5 w-3.5" />
-                        Paste sample Amazon email
+                        Try a sample email
                       </button>
                       <button
                         type="button"
@@ -735,7 +725,7 @@ export function AddReceiptDrawer({
                 </p>
                 <p className="mt-1 text-[13px]">
                   {review.confirmed
-                    ? "You can save this purchase to your vault."
+                    ? "You can save this purchase."
                     : "Automatic scanning can misread a receipt. Fields highlighted in yellow were missing or uncertain."}
                 </p>
                 <div
@@ -846,7 +836,7 @@ export function AddReceiptDrawer({
                       required
                       value={storeName}
                       onChange={(e) => setStoreName(e.target.value)}
-                      placeholder="e.g. Best Buy, Target, Amazon"
+                      placeholder="Store or website name"
                       data-low-confidence={isLow('storeName') || undefined}
                       className={'w-full rounded border border-[#E2E5E0] bg-white px-3 py-2 text-[14px] text-[#12191C] focus:border-[#0F766E] focus:outline-none' + (isLow('storeName') ? LOW_CLASS : '')}
                     />
@@ -981,7 +971,7 @@ export function AddReceiptDrawer({
                                     )
                                   )
                                 }
-                                placeholder="e.g. Sony WH-1000XM5 Headphones"
+                                placeholder="e.g. Wireless headphones"
                                 className="w-full rounded border border-[#E2E5E0] bg-white px-3 py-1.5 text-[14px] text-[#12191C] focus:border-[#0F766E] focus:outline-none"
                               />
                             </div>
@@ -1091,24 +1081,30 @@ export function AddReceiptDrawer({
                           </div>
 
                           <div>
-                            <label className="mb-1 block text-[13px] text-[#5E6B73]">
-                              Model / serial number (optional)
-                            </label>
-                            <input
-                              type="text"
-                              value={row.serialNumber}
-                              onChange={(e) =>
-                                setDraftItems((prev) =>
-                                  prev.map((r, i) =>
-                                    i === idx
-                                      ? { ...r, serialNumber: e.target.value }
-                                      : r
-                                  )
-                                )
-                              }
-                              placeholder="Needed by most brand registration forms"
-                              className="w-full rounded border border-[#E2E5E0] bg-white px-2.5 py-1.5 text-[14px] text-[#12191C] focus:border-[#0F766E] focus:outline-none"
-                            />
+                            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                              {(
+                                [
+                                  ["modelNumber", "Model number (optional)"],
+                                  ["serialNumber", "Serial number (optional)"],
+                                ] as const
+                              ).map(([field, label]) => (
+                                <label key={field} className="block text-[13px] text-[#5E6B73]">
+                                  {label}
+                                  <input
+                                    type="text"
+                                    value={row[field] ?? ""}
+                                    onChange={(e) =>
+                                      setDraftItems((prev) =>
+                                        prev.map((r, i) =>
+                                          i === idx ? { ...r, [field]: e.target.value } : r
+                                        )
+                                      )
+                                    }
+                                    className="mt-1 w-full rounded border border-[#E2E5E0] bg-white px-2.5 py-1.5 text-[14px] text-[#12191C] focus:border-[#0F766E] focus:outline-none"
+                                  />
+                                </label>
+                              ))}
+                            </div>
                             <div className="mt-2">
                               <ProductLabelScan
                                 current={row.labelData}
@@ -1133,11 +1129,6 @@ export function AddReceiptDrawer({
                                 }}
                               />
                             </div>
-                            {row.modelNumber && row.modelNumber !== row.serialNumber && (
-                              <p className="mt-1 text-[12px] text-[#5E6B73]">
-                                Model: {row.modelNumber} (saved in notes)
-                              </p>
-                            )}
                           </div>
 
                           <p className="text-[13px] text-[#5E6B73] tabular">
@@ -1164,7 +1155,7 @@ export function AddReceiptDrawer({
                     type="text"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
-                    placeholder="e.g. Serial number, packaging status, gift recipient"
+                    placeholder="e.g. Original box kept, gift for a friend"
                     className="w-full rounded border border-[#E2E5E0] bg-white px-3 py-2 text-[14px] text-[#12191C] focus:border-[#0F766E] focus:outline-none"
                   />
                 </div>
@@ -1190,7 +1181,7 @@ export function AddReceiptDrawer({
                 disabled={draftItems.length === 0 || extracting}
                 className="btn-interactive btn-primary-hover rounded bg-[#0F766E] px-4 py-2 text-[14px] font-medium text-white disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {editingItem ? "Save changes" : "Save to vault"}
+                {editingItem ? "Save changes" : "Save purchase"}
               </button>
             </div>
           </div>

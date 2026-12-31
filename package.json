@@ -2,12 +2,11 @@
   "name": "return-tracker",
   "version": "0.1.0",
   "private": true,
-  "description": "ReturnVault — AWS Amplify Gen 2 return window & warranty tracker MVP",
+  "description": "ReturnVault: return window and warranty tracker built with AWS Amplify Gen 2",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:autofill": "node scripts/test-autofill.mjs",

@@ -1,4 +1,6 @@
+import { easternDate } from "../../../src/lib/reminder-rules";
 import { generateStructured, objectSchema } from "../shared/openai";
+import { countUsage } from "../shared/usage";
 
 interface DraftClaimArguments {
   claimType: "return" | "warranty" | "exception";
@@ -16,7 +18,10 @@ interface DraftClaimArguments {
   supportUrl?: string | null;
 }
 
-export const handler = async (event: { arguments: DraftClaimArguments }) => {
+export const handler = async (event: {
+  arguments: DraftClaimArguments;
+  identity?: { sub?: string } | null;
+}) => {
   const a = event.arguments;
   if (!a || !["return", "warranty", "exception"].includes(a.claimType)) {
     throw new Error("Unsupported claim type.");
@@ -50,9 +55,10 @@ export const handler = async (event: { arguments: DraftClaimArguments }) => {
     issueDescription: limited(a.issueDescription, 3000),
     customerName: limited(a.customerName, 200),
     brandSupportUrl: limited(a.supportUrl, 500),
-    today: new Date().toISOString().slice(0, 10),
+    today: easternDate(),
   };
   if (!details.product) throw new Error("Product name is required.");
+  await countUsage(event.identity?.sub, "ai");
 
   const result = await generateStructured(
     {

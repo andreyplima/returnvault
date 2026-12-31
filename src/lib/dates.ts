@@ -382,7 +382,7 @@ export function getUpcomingReminders(
     const info = getRegistrationInfo(item, referenceDate);
     let summary: string;
     if (hit.occurrence !== null) {
-      summary = `Register ${item.itemName} with the brand if registration is needed (reminder ${hit.occurrence} of 4).`;
+      summary = `Check whether ${item.itemName} should be registered with the brand (reminder ${hit.occurrence} of 4).`;
     } else if (hit.daysLeft === 0) {
       summary = `Registration deadline for ${item.itemName} is today (${formatShortDate(hit.date)}).`;
     } else {

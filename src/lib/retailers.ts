@@ -83,10 +83,15 @@ export const RETAILER_POLICIES: RetailerPolicy[] = [
   },
 ];
 
+/** True when `phrase` appears as whole words, so "rei" never matches "Freight". */
+export function containsPhrase(text: string, phrase: string): boolean {
+  const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, "i").test(text);
+}
+
 export function matchRetailerPolicy(text: string): RetailerPolicy | null {
-  const lower = text.toLowerCase();
   for (const policy of RETAILER_POLICIES) {
-    if (policy.aliases.some((alias) => lower.includes(alias))) {
+    if (policy.aliases.some((alias) => containsPhrase(text, alias))) {
       return policy;
     }
   }
@@ -102,10 +107,10 @@ export function inferCategoryAndWarranty(
   warrantyReason: string;
 } {
   const lower = itemName.toLowerCase();
-  const isCostco = storeName.toLowerCase().includes("costco");
+  const isCostco = containsPhrase(storeName, "costco");
 
   if (
-    /(drill|saw|driver|dewalt|milwaukee|makita|ryobi|impact|wrench|tool)/.test(
+    /\b(drills?|(?:chain|jig|table|miter|circular|band)?saws?|drivers?|screwdrivers?|dewalt|milwaukee|makita|ryobi|wrench(?:es)?|(?:power )?tools?|toolset)\b/.test(
       lower
     )
   ) {
@@ -117,7 +122,7 @@ export function inferCategoryAndWarranty(
   }
 
   if (
-    /(espresso|coffee|vacuum|dyson|breville|kitchenaid|blender|air fryer|microwave|washer|appliance|mixer)/.test(
+    /\b(espresso|coffee ?(?:maker|machine|grinder)|vacuum|dyson|breville|kitchenaid|blender|air ?fryer|microwave|(?:dish)?washer|appliances?|mixer)\b/.test(
       lower
     )
   ) {
@@ -129,7 +134,7 @@ export function inferCategoryAndWarranty(
   }
 
   if (
-    /(headphone|earbud|airpod|speaker|soundbar|sony wh|bose|microphone|audio)/.test(
+    /\b(headphones?|headsets?|earbuds?|earphones?|airpods?|speakers?|soundbar|sony wh|bose|microphone|audio)\b/.test(
       lower
     )
   ) {
@@ -141,7 +146,7 @@ export function inferCategoryAndWarranty(
   }
 
   if (
-    /(monitor|laptop|macbook|watch|ipad|iphone|tv|camera|tablet|power bank|charger|ssd|router|keyboard|mouse|gpu)/.test(
+    /\b(monitors?|laptop|macbook|(?:smart)?watch|ipad|iphone|(?:smart)?phone|tv|television|camera|tablet|power ?bank|charg(?:er|ing)|usb|ssd|router|keyboard|mouse|gpu)\b/.test(
       lower
     )
   ) {
@@ -154,7 +159,7 @@ export function inferCategoryAndWarranty(
     };
   }
 
-  if (/(jacket|coat|shoe|boot|sneaker|shirt|pant|hoodie|backpack|tent)/.test(lower)) {
+  if (/\b(jackets?|coats?|shoes?|boots?|sneakers?|(?:t-?)?shirts?|pants|hoodies?|backpacks?|tents?)\b/.test(lower)) {
     return {
       category: "Apparel",
       warrantyMonths: lower.includes("patagonia") || lower.includes("jacket") ? 12 : 0,

@@ -1,4 +1,6 @@
 import { defineBackend } from "@aws-amplify/backend";
+import { RemovalPolicy } from "aws-cdk-lib";
+import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
 import { Effect, PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { auth } from "./auth/resource";
 import { data } from "./data/resource";
@@ -15,6 +17,29 @@ const backend = defineBackend({
   draftClaim,
   sendReminders,
 });
+
+// Daily usage counters. Its own stack and table, so nothing depends in a circle
+// on the app data. Rows delete themselves after three days.
+const usageTable = new Table(backend.createStack("usage-limits"), "UsageCounters", {
+  partitionKey: { name: "pk", type: AttributeType.STRING },
+  billingMode: BillingMode.PAY_PER_REQUEST,
+  timeToLiveAttribute: "expiresAt",
+  removalPolicy: RemovalPolicy.DESTROY,
+});
+for (const fn of [backend.extractReceipt, backend.draftClaim, backend.sendReminders]) {
+  usageTable.grant(fn.resources.lambda, "dynamodb:UpdateItem");
+  fn.addEnvironment("USAGE_TABLE_NAME", usageTable.tableName);
+}
+
+// Optional: caps how many copies of the AI functions can run at once. Off by
+// default because new AWS accounts often allow only 10 in total, and reserving
+// any of those makes the deploy fail.
+const aiConcurrency = Number(process.env.AI_RESERVED_CONCURRENCY);
+if (Number.isInteger(aiConcurrency) && aiConcurrency > 0) {
+  for (const fn of [backend.extractReceipt, backend.draftClaim]) {
+    fn.resources.cfnResources.cfnFunction.reservedConcurrentExecutions = aiConcurrency;
+  }
+}
 
 const bedrockPolicy = new PolicyStatement({
   effect: Effect.ALLOW,

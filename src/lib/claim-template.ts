@@ -1,6 +1,6 @@
 import { composeClaimLetterLocally } from "./claim-writer";
 import { formatCurrency, formatShortDate, todayIso } from "./dates";
-import { lookupBrand } from "./registration";
+import { getItemModel, lookupBrand } from "./registration";
 import type { ClaimLetterResult, ClaimType, TrackedItem } from "./types";
 
 const SUPPORT: Record<string, string> = {
@@ -57,14 +57,10 @@ export function composeClaimTemplate(
   const qty = Math.max(1, item.quantity || 1);
   const details = ["Product: " + item.itemName];
   if (item.serialNumber?.trim()) {
-    details.push("Model / serial number: " + item.serialNumber.trim());
+    details.push("Serial number: " + item.serialNumber.trim());
   }
-  const model = item.notes
-    ?.split(" · ")
-    .find((n) => n.startsWith("Model: "))
-    ?.slice("Model: ".length)
-    .trim();
-  if (model && model !== item.serialNumber?.trim()) details.push("Model: " + model);
+  const model = getItemModel(item);
+  if (model && model !== item.serialNumber?.trim()) details.push("Model number: " + model);
   if (item.storeName) details.push("Purchased from: " + item.storeName);
   if (item.purchaseDate) details.push("Purchase date: " + formatShortDate(item.purchaseDate));
   if (item.orderNumber) details.push("Order or receipt number: " + item.orderNumber);

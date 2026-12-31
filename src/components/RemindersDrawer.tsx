@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Bell, CheckCircle2, Loader2, Mail, Send, X } from "lucide-react";
 import { formatCurrency, formatShortDate } from "@/lib/dates";
+import { buildReminderPreview } from "@/lib/reminder-preview";
 import type {
   ReminderLogEntry,
   ReminderPreference,
@@ -11,6 +12,7 @@ import type {
 
 interface RemindersDrawerProps {
   open: boolean;
+  isCloud: boolean;
   reminders: UpcomingReminder[];
   prefs: ReminderPreference;
   logs: ReminderLogEntry[];
@@ -28,6 +30,7 @@ const LEAD_DAY_OPTIONS = [14, 7, 3, 1];
 
 export function RemindersDrawer({
   open,
+  isCloud,
   reminders,
   prefs,
   logs,
@@ -59,12 +62,12 @@ export function RemindersDrawer({
     });
   };
 
-  const handleSendSesReminder = async (reminder: UpcomingReminder) => {
+  const handleSend = async (reminder: UpcomingReminder) => {
     setSendingId(reminder.id);
     setErrorMsg("");
     try {
       let json: ReminderLogEntry;
-      if (process.env.NEXT_PUBLIC_BACKEND_MODE === "amplify") {
+      if (isCloud) {
         const { invokeAmplifySendReminder } = await import("@/lib/data-adapter");
         json = await invokeAmplifySendReminder({
           kind: reminder.kind,
@@ -77,24 +80,7 @@ export function RemindersDrawer({
           orderNumber: reminder.item.orderNumber,
         });
       } else {
-        const res = await fetch("/api/reminders/send", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kind: reminder.kind,
-            recipientEmail: prefs.email,
-            itemId: reminder.item.id,
-            itemName: reminder.item.itemName,
-            storeName: reminder.item.storeName,
-            price: reminder.item.price * Math.max(1, reminder.item.quantity),
-            returnDeadline: reminder.deadlineDate,
-            daysLeft: reminder.daysLeft,
-            orderNumber: reminder.item.orderNumber,
-          }),
-        });
-        const data = (await res.json()) as ReminderLogEntry & { error?: string };
-        if (!res.ok) throw new Error(data.error || "Could not send reminder.");
-        json = data;
+        json = buildReminderPreview(reminder, prefs.email);
       }
       onLogSent(json);
       setExpandedLogId(json.id);
@@ -129,7 +115,7 @@ export function RemindersDrawer({
               Deadline reminders
             </h2>
             <p className="mt-0.5 text-[13px] text-[#5E6B73]">
-              In-app alerts and scheduled Amazon SES email reminders before return windows close.
+              Alerts here, plus an email around 8 AM US Eastern time on the days you choose.
             </p>
           </div>
           <button
@@ -213,8 +199,8 @@ export function RemindersDrawer({
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => void handleSendSesReminder(rem)}
-                          disabled={isSending || !prefs.emailEnabled}
+                          onClick={() => void handleSend(rem)}
+                          disabled={isSending || (isCloud && !prefs.emailEnabled)}
                           className="btn-interactive btn-secondary-hover inline-flex items-center gap-1.5 rounded border border-[#E2E5E0] bg-white px-3 py-1.5 text-[13px] font-medium text-[#12191C] disabled:opacity-45"
                         >
                           {isSending ? (
@@ -222,7 +208,7 @@ export function RemindersDrawer({
                           ) : (
                             <Send className="h-3.5 w-3.5 text-[#0F766E]" />
                           )}
-                          Send SES email now
+                          {isCloud ? "Email me this now" : "Preview the email"}
                         </button>
                         <button
                           type="button"
@@ -247,28 +233,34 @@ export function RemindersDrawer({
 
             <div>
               <label
-                htmlFor="ses-recipient"
+                htmlFor="reminder-recipient"
                 className="mb-1 block text-[13px] font-medium text-[#47545C]"
               >
-                Amazon SES recipient email
+                Emails go to
               </label>
               <input
-                id="ses-recipient"
+                id="reminder-recipient"
                 type="email"
                 value={prefs.email}
+                readOnly={isCloud}
                 onChange={(e) =>
                   onUpdatePrefs({ ...prefs, email: e.target.value })
                 }
                 placeholder="you@example.com"
                 className="w-full rounded border border-[#E2E5E0] bg-white px-3 py-2 text-[14px] text-[#12191C] focus:border-[#0F766E] focus:outline-none"
               />
+              <p className="mt-1 text-[13px] text-[#5E6B73]">
+                {isCloud
+                  ? "Reminders always go to the email you sign in with."
+                  : "The demo never sends email. Create an account to get real reminders."}
+              </p>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <label className="flex cursor-pointer items-center justify-between rounded border border-[#E2E5E0] px-3.5 py-2.5 text-[14px]">
                 <span className="inline-flex items-center gap-2 font-medium text-[#12191C]">
                   <Mail className="h-4 w-4 text-[#0F766E]" />
-                  Amazon SES emails
+                  Email reminders
                 </span>
                 <input
                   type="checkbox"
@@ -326,11 +318,13 @@ export function RemindersDrawer({
           {/* Delivery log */}
           <section className="px-6 py-5">
             <h3 className="text-[15px] font-semibold text-[#12191C]">
-              SES reminder log ({logs.length})
+              Reminder history ({logs.length})
             </h3>
             {logs.length === 0 ? (
               <p className="mt-2 text-[13px] text-[#5E6B73]">
-                Trigger &ldquo;Send SES email now&rdquo; on any upcoming deadline above to preview the exact Amazon SES payload.
+                {isCloud
+                  ? "Emails you receive are listed here."
+                  : "Choose Preview the email on a deadline above to see what it says."}
               </p>
             ) : (
               <div className="mt-3 divide-y divide-[#E2E5E0] rounded border border-[#E2E5E0]">
@@ -346,8 +340,8 @@ export function RemindersDrawer({
                           <p className="mt-0.5 text-[#5E6B73] tabular">
                             To: {entry.recipient} ·{" "}
                             {entry.status === "SENT"
-                              ? "Sent via Amazon SES"
-                              : "Local SES preview"}
+                              ? "Sent"
+                              : "Preview, not sent"}
                           </p>
                         </div>
                         <button

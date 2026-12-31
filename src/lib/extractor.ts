@@ -58,7 +58,8 @@ function extractDateFromText(text: string): string {
     return `${slashMatch[3]}-${mm}-${dd}`;
   }
 
-  return todayIso();
+  // Never guess: a wrong purchase date means a wrong return deadline.
+  return "";
 }
 
 function extractOrderNumber(text: string): string {
@@ -171,7 +172,7 @@ function extractItemsFromEmail(text: string, storeName: string): ExtractedLineIt
 
 /**
  * Adds offline registration suggestions from the curated brand table so the
- * helper works without Bedrock. Works for both local-parser and Bedrock output.
+ * helper works without AI. Works for both on-device and AI output.
  */
 export function withRegistrationSuggestions(
   receipt: ExtractedReceipt
@@ -243,8 +244,11 @@ export function parseOrderEmailLocally(emailText: string): ExtractedReceipt {
     returnPolicyReason: returnSuggestion.reason,
     extractionEngine: "local-parser",
     confidenceNote: missingPrice
-      ? "No item price detected in email — enter the exact receipt price before saving."
-      : "Extracted locally from pasted email text. Review and edit any field before saving.",
+      ? "No item price detected in this email. Enter the exact price before saving."
+      : purchaseDate
+        ? "Read from the pasted email. Review and edit any field before saving."
+        : "No purchase date found in this email. Enter it before saving.",
+    ...(purchaseDate ? {} : { lowConfidenceFields: ["purchaseDate" as const] }),
     items,
   };
 }
@@ -253,31 +257,29 @@ export function parseReceiptPhotoLocally(
   fileName: string,
   isSampleDemo = fileName === SAMPLE_RECEIPT_PHOTO_NAME
 ): ExtractedReceipt {
-  const today = todayIso();
-
   // Only populate built-in synthetic demo items when the explicit sample button is clicked
   if (isSampleDemo && fileName === SAMPLE_RECEIPT_PHOTO_NAME) {
     return {
-      storeName: "Target",
-      orderNumber: "TGT-2026-849201",
-      purchaseDate: today,
+      storeName: "Demo Corner Market",
+      orderNumber: "CM-2026-849201",
+      purchaseDate: todayIso(),
       suggestedReturnDays: 90,
       returnPolicyReason:
-        "Target 90-day standard return window (verify 30-day electronics exceptions).",
+        "The sample receipt states a 90-day return window.",
       extractionEngine: "local-parser",
       confidenceNote:
-        "Extracted from built-in sample Target thermal receipt (local demo parser). All fields are editable.",
+        "Sample receipt with made-up purchases. Every field is editable.",
       items: [
         {
-          itemName: "Dyson V12 Detect Slim Cordless Vacuum",
+          itemName: "Cordless Stick Vacuum V-12",
           category: "Home",
           price: 499.99,
           quantity: 1,
           suggestedWarrantyMonths: 24,
-          warrantyReason: "Dyson 2-year parts and labor limited warranty.",
+          warrantyReason: "The sample receipt states a 2-year limited warranty.",
         },
         {
-          itemName: "OXO Good Grips 10-Piece POP Container Set",
+          itemName: "10-Piece Food Container Set",
           category: "Home",
           price: 44.99,
           quantity: 1,
@@ -288,16 +290,17 @@ export function parseReceiptPhotoLocally(
     };
   }
 
-  // Honest fallback for uploaded custom photos in local offline mode (never invents prices or items)
+  // Fallback for uploaded photos: never invents a date, price, or item
   return {
     storeName: "",
     orderNumber: "",
-    purchaseDate: today,
+    purchaseDate: "",
+    lowConfidenceFields: ["purchaseDate"],
     suggestedReturnDays: 30,
     returnPolicyReason: "Standard 30-day return window default (edit to match receipt).",
     extractionEngine: "local-parser",
     confidenceNote:
-      "Receipt image attached locally. Automated photo OCR requires AWS Amplify Bedrock mode; enter store, item, and price from the receipt below.",
+      "Your photo is attached. Enter the store, date, item, and price from the receipt.",
     items: [
       {
         itemName: "",

@@ -8,6 +8,7 @@ import {
   Loader2,
   Mail,
   RefreshCw,
+  Sparkles,
   X,
 } from "lucide-react";
 import {
@@ -18,11 +19,13 @@ import {
 } from "@/lib/dates";
 import type { ClaimLetterResult, ClaimType, TrackedItem } from "@/lib/types";
 import { composeClaimTemplate, getSupportLink } from "@/lib/claim-template";
+import { getItemModel } from "@/lib/registration";
 
 interface ClaimLetterDrawerProps {
   item: TrackedItem | null;
   referenceDate: string;
   defaultCustomerName: string;
+  isCloud: boolean;
   onClose: () => void;
 }
 
@@ -34,7 +37,7 @@ const CLAIM_MODES: { value: ClaimType; label: string }[] = [
 
 function withClaimTimeout<T>(task: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Cloud drafting timed out.")), 29_000);
+    const timer = setTimeout(() => reject(new Error("AI took too long to answer.")), 29_000);
     task.then(
       (v) => {
         clearTimeout(timer);
@@ -52,6 +55,7 @@ export function ClaimLetterDrawer({
   item,
   referenceDate,
   defaultCustomerName,
+  isCloud,
   onClose,
 }: ClaimLetterDrawerProps) {
   const [claimType, setClaimType] = useState<ClaimType>("return");
@@ -65,80 +69,65 @@ export function ClaimLetterDrawer({
   const [errorMessage, setErrorMessage] = useState("");
   const reqSeqRef = useRef(0);
 
-  const generateDraft = useCallback(
-    async (
-      targetItem: TrackedItem,
-      mode: ClaimType,
-      note: string,
-      signer: string
-    ) => {
-      const seq = ++reqSeqRef.current;
-      setLoading(true);
+  // The free template is instant. AI runs only when the person asks for it.
+  const applyTemplate = useCallback(
+    (targetItem: TrackedItem, mode: ClaimType, note: string, signer: string) => {
+      reqSeqRef.current += 1;
+      setLoading(false);
       setErrorMessage("");
-      setSubject("");
-      setBody("");
+      const data = composeClaimTemplate(targetItem, mode, note, signer);
+      setSubject(data.subject);
+      setBody(data.body);
+      setEngine(data.engine);
+    },
+    []
+  );
+
+  const writeWithAi = async (targetItem: TrackedItem) => {
+    const seq = ++reqSeqRef.current;
+    setLoading(true);
+    setErrorMessage("");
     try {
-      // Send only minimal order metadata — never upload receipt photos or private notes
-      const safeClaimItem = {
-        itemName: targetItem.itemName,
-        storeName: targetItem.storeName,
-        orderNumber: targetItem.orderNumber,
-        price: targetItem.price,
-        quantity: targetItem.quantity,
-        purchaseDate: targetItem.purchaseDate,
-        returnWindowDays: targetItem.returnWindowDays,
-        returnDeadline: targetItem.returnDeadline,
-        warrantyMonths: targetItem.warrantyMonths,
-        warrantyEndDate: targetItem.warrantyEndDate,
-        hasReceiptCopy: Boolean(targetItem.receiptImageUrl),
-        status: targetItem.status,
-      };
-      let data: ClaimLetterResult;
-      const fallback = () =>
-        composeClaimTemplate(targetItem, mode, note, signer);
-      if (process.env.NEXT_PUBLIC_BACKEND_MODE === "amplify") {
-        data = await withClaimTimeout(
-          import("@/lib/data-adapter").then(({ invokeAmplifyDraftClaim }) =>
-            invokeAmplifyDraftClaim({
-          claimType: mode,
-          ...safeClaimItem,
-          issueDescription: note,
-          customerName: signer,
-          serialNumber: targetItem.serialNumber || undefined,
-          supportUrl: getSupportLink(targetItem)?.url,
-            })
-          )
-        );
-        if (!data || !data.body) throw new Error("Empty cloud draft.");
-      } else {
-        data = fallback();
-      }
+      const model = getItemModel(targetItem);
+      const serial = targetItem.serialNumber?.trim();
+      // Send only order details, never receipt photos or private notes.
+      const data = await withClaimTimeout(
+        import("@/lib/data-adapter").then(({ invokeAmplifyDraftClaim }) =>
+          invokeAmplifyDraftClaim({
+            claimType,
+            itemName: targetItem.itemName,
+            storeName: targetItem.storeName,
+            orderNumber: targetItem.orderNumber,
+            price: targetItem.price,
+            quantity: targetItem.quantity,
+            purchaseDate: targetItem.purchaseDate,
+            returnDeadline: targetItem.returnDeadline,
+            warrantyEndDate: targetItem.warrantyEndDate,
+            issueDescription,
+            customerName,
+            serialNumber:
+              [model && `model ${model}`, serial && `serial ${serial}`]
+                .filter(Boolean)
+                .join(", ") || undefined,
+            supportUrl: getSupportLink(targetItem)?.url,
+          })
+        )
+      );
+      if (!data?.body) throw new Error("AI returned an empty letter.");
       if (seq !== reqSeqRef.current) return;
       setSubject(data.subject);
       setBody(data.body);
       setEngine(data.engine);
-      } catch (err) {
-        if (seq !== reqSeqRef.current) return;
-        try {
-          const data = composeClaimTemplate(targetItem, mode, note, signer);
-          setSubject(data.subject);
-          setBody(data.body);
-          setEngine(data.engine);
-        } catch {
-          setSubject("");
-          setBody("");
-          setErrorMessage(
-            err instanceof Error ? err.message : "Could not draft letter."
-          );
-        }
-      } finally {
-        if (seq === reqSeqRef.current) {
-          setLoading(false);
-        }
-      }
-    },
-    []
-  );
+    } catch (err) {
+      if (seq !== reqSeqRef.current) return;
+      setErrorMessage(
+        (err instanceof Error ? err.message : "AI could not write the letter.") +
+          " Your current letter is unchanged."
+      );
+    } finally {
+      if (seq === reqSeqRef.current) setLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!item) {
@@ -161,18 +150,11 @@ export function ClaimLetterDrawer({
     setIssueDescription("");
     setCustomerName(defaultCustomerName);
     setCopied(false);
-    void generateDraft(item, defaultMode, "", defaultCustomerName);
-  }, [item, referenceDate, defaultCustomerName, generateDraft]);
+    applyTemplate(item, defaultMode, "", defaultCustomerName);
+  }, [item, referenceDate, defaultCustomerName, applyTemplate]);
 
   useEffect(() => {
-    if (!item) {
-      reqSeqRef.current += 1;
-      setSubject("");
-      setBody("");
-      setErrorMessage("");
-      setLoading(false);
-      return;
-    }
+    if (!item) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -260,7 +242,7 @@ export function ClaimLetterDrawer({
                       aria-selected={claimType === mode.value}
                       onClick={() => {
                         setClaimType(mode.value);
-                        void generateDraft(
+                        applyTemplate(
                           item,
                           mode.value,
                           issueDescription,
@@ -307,21 +289,22 @@ export function ClaimLetterDrawer({
                     type="text"
                     value={issueDescription}
                     onChange={(e) => setIssueDescription(e.target.value)}
-                    placeholder="e.g. Unopened box, left earbud not charging"
+                    placeholder="e.g. Unopened box, left side has no sound"
                     className="w-full rounded border border-[#E2E5E0] bg-white px-3 py-2 text-[14px] text-[#12191C] placeholder:text-[#5E6B73] focus:border-[#0F766E] focus:outline-none"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between border-y border-[#E2E5E0] py-2.5 text-[13px] text-[#5E6B73] tabular">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[#E2E5E0] py-2.5 text-[13px] text-[#5E6B73] tabular">
                 <span>
                   Purchased {formatShortDate(item.purchaseDate)} · Return by{" "}
                   {formatShortDate(item.returnDeadline)}
                 </span>
+                <div className="flex flex-wrap items-center gap-1">
                 <button
                   type="button"
                   onClick={() =>
-                    void generateDraft(
+                    applyTemplate(
                       item,
                       claimType,
                       issueDescription,
@@ -331,13 +314,25 @@ export function ClaimLetterDrawer({
                   disabled={loading}
                   className="btn-interactive btn-ghost-hover inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-medium text-[#0F766E]"
                 >
-                  {loading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  )}
-                  Regenerate
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Update letter
                 </button>
+                {isCloud && (
+                  <button
+                    type="button"
+                    onClick={() => void writeWithAi(item)}
+                    disabled={loading}
+                    className="btn-interactive btn-secondary-hover inline-flex items-center gap-1.5 rounded border border-[#0F766E] bg-white px-2.5 py-1 font-medium text-[#0F766E]"
+                  >
+                    {loading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    {loading ? "Writing..." : "Write with AI"}
+                  </button>
+                )}
+                </div>
               </div>
 
               {engine !== "bedrock" && engine !== "openai" && body && !loading && (
@@ -347,14 +342,12 @@ export function ClaimLetterDrawer({
                   className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-3 text-[13px] text-[#3F3214]"
                 >
                   <p className="text-[14px] font-semibold">
-                    Template letter — edit before sending
+                    Check this letter before you send it
                   </p>
                   <p className="mt-1">
-                    {process.env.NEXT_PUBLIC_BACKEND_MODE === "amplify"
-                      ? "AI drafting is unavailable right now. "
-                      : ""}
-                    This template was filled in from your saved purchase details. Review it and replace any bracketed text.
-                     To include a new issue description or name, enter it above and select Regenerate.
+                    It was filled in from your saved purchase details. Replace any text in brackets.
+                    If you change your name or the reason above, select Update letter
+                    {isCloud ? ", or have AI write a version for you." : "."}
                   </p>
                   {(() => {
                     const support = getSupportLink(item);

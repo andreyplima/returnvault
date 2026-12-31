@@ -119,12 +119,16 @@ describe("Warranty registration helper", () => {
     expect(hit(noDeadline, "2026-12-23")?.occurrence).toBe(3);
     expect(hit(noDeadline, "2026-12-30")?.occurrence).toBe(4);
     expect(hit(noDeadline, "2027-01-06")).toBeNull();
-    expect(hit(noDeadline, "2026-12-10")).toBeNull();
+    // A step stays listed until the next one, so a missed day is not lost.
+    expect(hit(noDeadline, "2026-12-08")).toBeNull();
+    expect(hit(noDeadline, "2026-12-10")).toMatchObject({ occurrence: 1, date: "2026-12-09" });
 
-    // Registered, not needed, or not marked needed: no reminders
+    // Registered or not needed: no reminders. A saved deadline is reason enough.
     expect(hit({ ...withDeadline, registrationStatus: "registered" }, "2026-12-30")).toBeNull();
     expect(hit({ ...withDeadline, registrationStatus: "not_needed" }, "2026-12-30")).toBeNull();
-    expect(hit({ ...withDeadline, registrationNeeded: "unknown" }, "2026-12-30")).toBeNull();
+    expect(hit({ ...withDeadline, registrationNeeded: "no" }, "2026-12-30")).toBeNull();
+    expect(hit({ ...withDeadline, registrationNeeded: "unknown" }, "2026-12-30")?.daysLeft).toBe(3);
+    expect(hit({ ...noDeadline, registrationNeeded: "unknown" }, "2026-12-16")).toBeNull();
   });
 
   it("includes registration reminders in the in-app reminders list and counts pending registrations", () => {
@@ -132,15 +136,15 @@ describe("Warranty registration helper", () => {
     const reminders = getUpcomingReminders(items, DEFAULT_REMINDER_PREFS, REF);
     const registration = reminders.filter((r) => r.kind === "registration");
     expect(registration.map((r) => r.item.id).sort()).toEqual([
-      "demo-bestbuy-xm5",
-      "demo-homedepot-dewalt",
+      "demo-drill",
+      "demo-headphones",
     ]);
 
-    // Demo states: Sony due soon, Breville registered, Apple not needed
+    // Demo states: headphones due soon, espresso registered, watch not needed
     const byId = new Map(items.map((i) => [i.id, getRegistrationInfo(i, REF)]));
-    expect(byId.get("demo-bestbuy-xm5")?.daysLeft).toBe(3);
-    expect(byId.get("demo-amazon-breville")?.status).toBe("registered");
-    expect(byId.get("demo-apple-watch")?.status).toBe("not_needed");
+    expect(byId.get("demo-headphones")?.daysLeft).toBe(3);
+    expect(byId.get("demo-espresso")?.status).toBe("registered");
+    expect(byId.get("demo-watch")?.status).toBe("not_needed");
     expect(countPendingRegistrations(items, REF)).toBe(
       items.filter((i) => getRegistrationInfo(i, REF).pending).length
     );
