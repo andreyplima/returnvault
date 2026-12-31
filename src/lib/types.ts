@@ -32,6 +32,8 @@ export interface TrackedItem {
   createdAt: string;
   // Warranty registration helper (optional so older records keep working)
   serialNumber?: string | null;
+  /** Reviewed product-label values, stored as JSON. */
+  labelData?: string | null;
   registrationNeeded?: RegistrationNeeded | null;
   registrationDeadline?: string | null; // YYYY-MM-DD
   registrationUrl?: string | null;

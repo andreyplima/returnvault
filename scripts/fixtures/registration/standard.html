@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Register your Sony product</title><style>body{font-family:Arial;max-width:720px;margin:24px auto}label,.field{display:block;margin:8px 0}input:not([type=checkbox]),select{display:block;padding:6px;width:90%;box-sizing:border-box}</style></head><body><form role="search"><input type="search" name="q" placeholder="Search support"></form><h1>Register your Sony product</h1><form><label>First name *<input name="firstName" required></label>
+<label>Last name *<input name="lastName" required></label>
+<label>Email address *<input type="email" name="email" required></label>
+<label>Confirm email address<input type="email" name="emailConfirm" required></label>
+<label>Phone number<input type="tel" name="phone"></label>
+<label>Street address<input name="address1"></label>
+<label>Apartment, suite (optional)<input name="address2"></label>
+<label>City<input name="city"></label>
+<label>State<select name="state"><option value="">Select</option><option value="NY">New York</option><option value="NJ">New Jersey</option></select></label><label>ZIP code<input name="zip"></label>
+<label>Country<select name="country"><option value="">Select</option><option value="US">United States</option><option value="CA">Canada</option></select></label><label>Model number<input name="modelNumber"></label>
+<label>Serial number<input name="serialNumber"></label>
+<label>Purchase date<input type="date" name="purchaseDate"></label>
+<label>Place of purchase<select name="retailer"><option value="">Select</option><option value="amz">Amazon</option><option value="bby">Best Buy</option><option value="wal">Walmart</option></select></label><label>Product category<select name="category"><option value="">Select</option><option value="tv">Televisions</option><option value="hp">Headphones</option></select></label><label>Manufacturing date<input name="manufacturingDate"></label>
+<label><input type="checkbox" name="newsletter">Send me the newsletter</label><label>Password<input type="password" name="password"></label>
+<button type="submit">Submit registration</button></form><script>window.submissions=0;window.changed={};document.addEventListener("submit",e=>{e.preventDefault();window.submissions++;});document.addEventListener("input",e=>{if(e.target.id)window.changed[e.target.id]=e.target.value;});const host=document.getElementById("host");if(host){host.attachShadow({mode:"open"}).innerHTML="<label>Telephone<input id=shadowPhone></label>";}</script></body></html>

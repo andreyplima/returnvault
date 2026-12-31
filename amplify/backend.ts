@@ -58,6 +58,14 @@ backend.extractReceipt.resources.lambda.addToRolePolicy(
   })
 );
 
+backend.extractReceipt.resources.lambda.addToRolePolicy(
+  new PolicyStatement({
+    effect: Effect.ALLOW,
+    actions: ["s3:GetObject", "s3:PutObject"],
+    resources: [receiptBucket.arnForObjects("registration-url-cache/*")],
+  })
+);
+
 const trackedItemTable = backend.data.resources.tables["TrackedItem"];
 const reminderPrefTable = backend.data.resources.tables["ReminderPreference"];
 const reminderLogTable = backend.data.resources.tables["ReminderLog"];

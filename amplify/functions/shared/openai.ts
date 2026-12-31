@@ -43,7 +43,8 @@ interface ResponseBody {
   status?: string;
   output?: {
     type?: string;
-    content?: { type?: string; text?: string }[];
+    content?: { type?: string; text?: string; annotations?: { url?: string }[] }[];
+    action?: { url?: string; sources?: { url?: string }[] };
   }[];
   usage?: {
     input_tokens?: number;
@@ -58,18 +59,18 @@ async function callOpenAI(
   model: string,
   input: AIInput,
   timeoutMs: number
-): Promise<Record<string, unknown>> {
+): Promise<{ data: Record<string, unknown>; usage: AIUsage }> {
   const content: Record<string, unknown>[] = [
     { type: "input_text", text: input.text },
   ];
-  if (input.image) {
+  for (const image of [...(input.image ? [input.image] : []), ...(input.images ?? [])]) {
     content.push({
       type: "input_image",
       image_url:
         "data:" +
-        input.image.mimeType +
+        image.mimeType +
         ";base64," +
-        input.image.bytes.toString("base64"),
+        image.bytes.toString("base64"),
       detail: "auto",
     });
   }
@@ -89,6 +90,16 @@ async function callOpenAI(
     },
   };
   if (/^gpt-6(?:[.-]|$)/.test(model)) body.reasoning = { effort: "low" };
+  if (input.webSearch) {
+    body.tools = [{
+      type: "web_search",
+      filters: { allowed_domains: input.webSearch.domains },
+      search_context_size: "low",
+    }];
+    body.tool_choice = "required";
+    body.max_tool_calls = 1;
+    body.include = ["web_search_call.action.sources"];
+  }
 
   const started = Date.now();
   const res = await fetch("https://api.openai.com/v1/responses", {
@@ -121,6 +132,7 @@ async function callOpenAI(
   console.info(
     JSON.stringify({
       event: "openai_usage",
+      webSearches: (data.output ?? []).filter((o) => o.type === "web_search_call" && (!(o.action as { type?: string } | undefined)?.type || (o.action as { type?: string }).type === "search")).length,
       operation: input.name,
       model,
       latencyMs: Date.now() - started,
@@ -130,6 +142,23 @@ async function callOpenAI(
       reasoningTokens: data.usage?.output_tokens_details?.reasoning_tokens ?? null,
     })
   );
+  const searches = (data.output ?? []).filter((o) => o.type === "web_search_call" && (!o.action || (o.action as { type?: string }).type === "search" || !(o.action as { type?: string }).type));
+  const sources = new Set<string>();
+  for (const o of data.output ?? []) {
+    if (o.action?.url) sources.add(o.action.url);
+    for (const src of o.action?.sources ?? []) if (src.url) sources.add(src.url);
+    for (const c of o.content ?? []) {
+      for (const a of c.annotations ?? []) if (a.url) sources.add(a.url);
+    }
+  }
+  const usage: AIUsage = {
+    inputTokens: data.usage?.input_tokens ?? 0,
+    outputTokens: data.usage?.output_tokens ?? 0,
+    reasoningTokens: data.usage?.output_tokens_details?.reasoning_tokens ?? 0,
+    webSearches: searches.length,
+    estimatedCostUsd: estimateCost(model, data.usage?.input_tokens ?? 0, data.usage?.output_tokens ?? 0, searches.length),
+  };
+  if (input.onSources) input.onSources(Array.from(sources));
   if (data.status && data.status !== "completed") {
     throw new Error("OpenAI response was not completed.");
   }
@@ -139,7 +168,28 @@ async function callOpenAI(
     .filter((c) => c.type === "output_text")
     .map((c) => c.text ?? "")
     .join("");
-  return parseObject(text);
+  return { data: parseObject(text), usage };
+}
+
+export interface AIUsage {
+  inputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  webSearches: number;
+  estimatedCostUsd: number | null;
+}
+
+function estimateCost(model: string, input: number, output: number, searches: number): number | null {
+  const rates: Record<string, [number, number]> = {
+    "gpt-6.3-astra": [8, 40],
+    "gpt-6.2-sol": [2, 10],
+    "gpt-6.1-terra": [1, 5],
+    "gpt-6-luna": [0.1, 0.5],
+  };
+  const rate = rates[model];
+  if (!rate) return null;
+  // OpenAI web search: $10 per 1,000 calls, plus token usage.
+  return (input * rate[0] + output * rate[1]) / 1_000_000 + searches * 0.01;
 }
 
 function modelRejected(status: number, detail: string): boolean {
@@ -162,8 +212,11 @@ export interface AIInput {
   instructions: string;
   text: string;
   image?: PreparedImage;
+  images?: PreparedImage[];
   schema: JsonSchema;
   maxOutputTokens: number;
+  webSearch?: { domains: string[]; model?: string };
+  onSources?: (sources: string[]) => void;
 }
 
 export async function generateStructured(
@@ -174,15 +227,17 @@ export async function generateStructured(
   const primary = process.env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL;
   const fallbackModel =
     process.env.OPENAI_FALLBACK_MODEL?.trim() || "gpt-6.1-terra";
-  const models = primary === fallbackModel ? [primary] : [primary, fallbackModel];
+  const models = input.webSearch?.model
+    ? [input.webSearch.model]
+    : primary === fallbackModel ? [primary] : [primary, fallbackModel];
 
   if (process.env.OPENAI_API_KEY) {
     for (let i = 0; i < models.length; i += 1) {
       const remaining = OPENAI_BUDGET_MS - (Date.now() - started);
       if (remaining < 500) break;
       try {
-        const data = await callOpenAI(models[i], input, remaining);
-        return { data: validate(data), engine: "openai", model: models[i] };
+        const result = await callOpenAI(models[i], input, remaining);
+        return { data: validate(result.data), engine: "openai", model: models[i], usage: result.usage };
       } catch (err) {
         console.warn(
           JSON.stringify({
@@ -200,6 +255,9 @@ export async function generateStructured(
     console.warn(JSON.stringify({ event: "openai_error", operation: input.name, error: "MissingSecret" }));
   }
 
+  if (input.webSearch || input.images?.length) {
+    throw new Error("AI extraction is unavailable. Use on-device processing.");
+  }
   const bedrockModel = process.env.BEDROCK_MODEL_ID?.trim();
   if (process.env.BEDROCK_FALLBACK_ENABLED === "true" && bedrockModel) {
     try {

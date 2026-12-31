@@ -50,6 +50,7 @@ const schema = a.schema({
       registrationUrl: a.string(),
       registrationStatus: a.string(),
       registeredOn: a.date(),
+      labelData: a.string(),
     })
     .authorization((allow) => [allow.owner()]),
 
@@ -61,6 +62,21 @@ const schema = a.schema({
       inAppEnabled: a.boolean().default(true),
       leadDaysCsv: a.string().default("7,3,1"),
       warrantyNoticeDays: a.integer().default(30),
+    })
+    .authorization((allow) => [allow.owner()]),
+
+  RegistrationProfile: a
+    .model({
+      id: a.id().required(),
+      phone: a.string(),
+      address1: a.string(),
+      address2: a.string(),
+      city: a.string(),
+      state: a.string(),
+      postalCode: a.string(),
+      country: a.string(),
+      firstName: a.string(),
+      lastName: a.string(),
     })
     .authorization((allow) => [allow.owner()]),
 
@@ -88,6 +104,8 @@ const schema = a.schema({
       fileName: a.string(),
       imagePath: a.string(),
       idToken: a.string(),
+      payload: a.string(),
+      imagePaths: a.string().array(),
     })
     .returns(a.json())
     .authorization((allow) => [allow.authenticated()])

@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Product registration portal</title><style>body{font-family:Arial;max-width:720px;margin:24px auto}label,.field{display:block;margin:8px 0}input:not([type=checkbox]),select{display:block;padding:6px;width:90%;box-sizing:border-box}</style></head><body><form role="search"><input type="search" name="q" placeholder="Search support"></form><h1>Product registration portal</h1><form><input id="a" autocomplete="given-name" placeholder="Enter your first name">
+<input id="b" autocomplete="family-name">
+<input id="c" autocomplete="email" type="email">
+<input id="d" name="cust_postalCode" placeholder="Postcode">
+<div><span>Serial Number</span><input id="e"></div>
+<input id="f" name="product[model]" placeholder="Model">
+<input id="g" name="dateOfPurchase" placeholder="DD/MM/YYYY">
+<input id="h" aria-label="Purchased from">
+<input id="i" name="purchase_price" type="number" step="0.01">
+<input id="j" name="order-number">
+<input id="k" name="manufacturer">
+<input id="l" name="coupon" placeholder="Promo code">
+<input id="m" type="hidden" name="serial" value="hidden-original">
+<input id="n" name="serail_number">
+<div id="host"></div><button type="submit">Submit registration</button></form><script>window.submissions=0;window.changed={};document.addEventListener("submit",e=>{e.preventDefault();window.submissions++;});document.addEventListener("input",e=>{if(e.target.id)window.changed[e.target.id]=e.target.value;});const host=document.getElementById("host");if(host){host.attachShadow({mode:"open"}).innerHTML="<label>Telephone<input id=shadowPhone></label>";}</script></body></html>

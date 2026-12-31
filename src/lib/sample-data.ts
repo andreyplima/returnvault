@@ -24,6 +24,7 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
     receiptFileName: string;
     notes?: string;
     serialNumber?: string;
+    labelData?: string;
     registrationNeeded?: TrackedItem["registrationNeeded"];
     registrationDeadlineDays?: number;
     registrationUrl?: string;
@@ -51,6 +52,7 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
       notes: params.notes ?? "",
       createdAt: `${purchaseDate}T15:30:00.000Z`,
       serialNumber: params.serialNumber ?? null,
+      labelData: params.labelData ?? null,
       registrationNeeded: params.registrationNeeded ?? null,
       registrationDeadline:
         params.registrationDeadlineDays !== undefined
@@ -81,6 +83,7 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
       receiptFileName: "receipt-bestbuy.svg",
       notes: "Original box and carrying case kept in hall closet.",
       serialNumber: "SN-XM5-4471902",
+      labelData: JSON.stringify({"brand": "Sony", "modelNumber": "WH-1000XM5", "serialNumber": "SN-XM5-4471902", "manufactureDate": "2026-09"}),
       registrationNeeded: "yes",
       registrationStatus: "not_started",
       registrationDeadlineDays: 16,
@@ -119,6 +122,7 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
       receiptFileName: "receipt-amazon.svg",
       notes: "2-year limited appliance warranty; serial registered.",
       serialNumber: "BES870XL-22A0917",
+      labelData: JSON.stringify({"brand": "Breville", "modelNumber": "BES870XL", "serialNumber": "BES870XL-22A0917", "manufactureDate": ""}),
       registrationNeeded: "yes",
       registrationStatus: "registered",
       registeredDaysAgo: 12,
@@ -139,6 +143,7 @@ export function buildDemoItems(referenceDate: string = todayIso()): TrackedItem[
       receiptFileName: "receipt-homedepot.svg",
       notes: "Thermal receipt scanned right after checkout so ink never fades.",
       serialNumber: "DW-DCD791-88301",
+      labelData: JSON.stringify({"brand": "DeWalt", "modelNumber": "DCD791D2", "serialNumber": "DW-DCD791-88301", "manufactureDate": "2026-08"}),
       registrationNeeded: "yes",
       registrationStatus: "not_started",
       registrationUrl: "https://www.dewalt.com/en-us/resources/my-dewalt",

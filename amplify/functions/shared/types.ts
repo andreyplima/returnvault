@@ -7,4 +7,5 @@ export interface AIResult {
   data: Record<string, unknown>;
   engine: "openai" | "bedrock";
   model: string;
+  usage?: import("./openai").AIUsage;
 }

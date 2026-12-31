@@ -9,6 +9,7 @@ import {
 } from "aws-amplify/auth";
 import { Cloud, Database, HardDrive, LogOut, Mail, RotateCcw, Shield, X } from "lucide-react";
 import type { CloudConnectionState } from "@/lib/data-adapter";
+import { RegistrationProfileForm } from "./RegistrationProfileForm";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -312,6 +313,23 @@ export function SettingsDrawer({
                 )}
               </div>
             )}
+          </section>
+
+          <section className="space-y-3 px-6 py-5">
+            {(cloudState === "connected" || cloudState === "local") ? (
+              <RegistrationProfileForm
+                key={cloudState + cloudEmail}
+                fallback={{
+                  name: customerName,
+                  email: cloudState === "connected" ? cloudEmail : "demo.user@example.com",
+                }}
+              />
+            ) : (
+              <p className="text-[13px] text-[#5E6B73]">Sign in to save your registration address and phone number.</p>
+            )}
+            <a href="/autofill" className="inline-block text-[13px] font-medium text-[#0F766E] underline">
+              Set up Fill with ReturnVault (desktop autofill)
+            </a>
           </section>
 
           <section className="space-y-3 px-6 py-5">

@@ -270,3 +270,68 @@ export async function extractReceiptInBrowser(
     canvas.height = 0;
   }
 }
+
+export async function recognizeLabelInBrowser(
+  file: File | Blob,
+  onProgress: (p: OcrProgress) => void = () => {}
+): Promise<{ text: string; confidence: number }> {
+  const canvas = await prepareImage(file);
+  let worker: import("tesseract.js").Worker | null = null;
+  let cancelled = false;
+  try {
+    const mod = await import("tesseract.js");
+    const Tesseract = mod.default ?? mod;
+    const base = window.location.origin + "/ocr";
+    let fail: (e: Error) => void = () => {};
+    const failed = new Promise<never>((_, reject) => { fail = reject; });
+    failed.catch(() => {});
+    const work = async () => {
+      const created = await Tesseract.createWorker("eng", 1, {
+        workerPath: base + "/worker.min.js",
+        corePath: base + "/",
+        langPath: base,
+        workerBlobURL: false,
+        logger: (m) => {
+          if (m.status === "recognizing text") {
+            onProgress({
+              label: "Reading label on this device... " + Math.round((m.progress || 0) * 100) + "%",
+              percent: Math.round((m.progress || 0) * 100),
+            });
+          }
+        },
+        errorHandler: (e) => fail(e instanceof Error ? e : new Error(String(e))),
+      });
+      if (cancelled) {
+        void created.terminate();
+        throw new Error("Reading the label took too long.");
+      }
+      worker = created;
+      await created.setParameters({
+        tessedit_pageseg_mode: "6" as import("tesseract.js").PSM,
+        preserve_interword_spaces: "1",
+      });
+      let { data } = await created.recognize(canvas, {}, { text: true });
+      if (!cancelled && (data.confidence < 45 || !data.text.trim())) {
+        await created.setParameters({
+          tessedit_pageseg_mode: "11" as import("tesseract.js").PSM,
+        });
+        const retry = await created.recognize(canvas, {}, { text: true });
+        if (retry.data.text.trim() && (!data.text.trim() || retry.data.confidence > data.confidence)) {
+          data = retry.data;
+        }
+      }
+      return { text: data.text, confidence: data.confidence };
+    };
+    return await withTimeout(
+      Promise.race([work(), failed]),
+      90000,
+      "Reading the label took too long. Try a clearer photo."
+    );
+  } finally {
+    cancelled = true;
+    const active = worker as import("tesseract.js").Worker | null;
+    if (active) await active.terminate().catch(() => {});
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}

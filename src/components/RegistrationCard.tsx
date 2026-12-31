@@ -17,6 +17,9 @@ import {
   formatRegistrationDetailsText,
   getRegistrationInfo,
 } from "@/lib/registration";
+import { ProductLabelScan } from "./ProductLabelScan";
+import { RegistrationAssistant } from "./RegistrationAssistant";
+import { parseLabelData } from "@/lib/registration-packet";
 import type {
   RegistrationNeeded,
   RegistrationStatus,
@@ -24,6 +27,7 @@ import type {
 } from "@/lib/types";
 
 export interface RegistrationPatch {
+  labelData?: string | null;
   serialNumber?: string | null;
   registrationNeeded?: RegistrationNeeded | null;
   registrationDeadline?: string | null;
@@ -184,6 +188,31 @@ export function RegistrationCard({
           </p>
         )}
 
+        <ProductLabelScan
+          key={"label-" + item.id}
+          current={item.labelData}
+          onApply={(values) => {
+            const previous = parseLabelData(item.labelData);
+            return onUpdate(item, {
+              labelData: JSON.stringify(values),
+              ...(values.serialNumber && (values.serialNumber !== previous.serialNumber || !item.serialNumber)
+                ? { serialNumber: values.serialNumber }
+                : {}),
+            });
+          }}
+        />
+
+        <RegistrationAssistant
+          item={item}
+          referenceDate={referenceDate}
+          ownerName={ownerName}
+          ownerEmail={ownerEmail}
+          serialDraft={serialDraft}
+          onUpdate={onUpdate}
+        />
+
+        <details className="rounded border border-[#E2E5E0] px-3 py-2">
+        <summary className="cursor-pointer text-[13px] font-medium text-[#47545C]">Quick copy and receipt image</summary>
         {/* Copy details */}
         <div>
           <div className="flex items-center justify-between gap-2">
@@ -247,6 +276,8 @@ export function RegistrationCard({
             </div>
           </dl>
         </div>
+
+        </details>
 
         {/* Editable registration details */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

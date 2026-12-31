@@ -1,6 +1,7 @@
 import { inferCategoryAndWarranty, suggestReturnWindow } from "../../../src/lib/retailers";
 import { loadReceiptImage, type ImageArguments, type ImageEvent } from "../shared/images";
 import { generateStructured, nullable, objectSchema } from "../shared/openai";
+import { handleRegistration, type RegistrationEvent } from "./registration";
 
 const CATEGORIES = ["Electronics", "Audio", "Home", "Tools", "Apparel", "Outdoor", "General"];
 
@@ -159,8 +160,11 @@ interface ExtractEvent extends ImageEvent {
   };
 }
 
-export const handler = async (event: ExtractEvent) => {
-  const args = event.arguments;
+export const handler = async (event: ExtractEvent | RegistrationEvent): Promise<Record<string, unknown>> => {
+  if (["label", "prepare", "registration-link", "review"].includes(event.arguments.sourceType)) {
+    return handleRegistration(event as RegistrationEvent);
+  }
+  const args = (event as ExtractEvent).arguments;
   if (args.sourceType !== "photo" && args.sourceType !== "email") {
     throw new Error("Unsupported receipt source.");
   }

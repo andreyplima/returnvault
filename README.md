@@ -31,6 +31,27 @@ Snap a receipt photo or paste an order confirmation email. ReturnVault extracts 
 | --- | --- |
 | ![Register warranties count and filter on the dashboard](docs/screenshots/registration-dashboard-desktop.png) | ![Register warranty card with copy details](docs/screenshots/registration-card-mobile.png) |
 
+## Preparing and Checking a Warranty Registration
+
+Open a purchase to see its **Register warranty** card.
+
+1. **Scan product label**: take a photo of the product sticker or nameplate, either in the Register warranty card or in the receipt edit form. The extraction Lambda returns the brand, model number, serial number, and manufacture date, each with a confidence value. Review the values before saving. Unreadable values remain empty. If cloud scanning is unavailable, or in local demo mode, Tesseract reads the label on the device.
+2. **Prepare registration**: builds a packet from the signed-in profile, receipt, and saved label. Save your address and phone number once under **Settings > Registration profile**. ReturnVault uses its curated brand list first. For other brands, it uses OpenAI web search restricted to the official brand domain and shows the source. Successful lookups are cached per brand in shared server storage. You can copy each field or the whole packet.
+3. **Check my form before submitting**: upload up to three screenshots of the filled brand form. The checklist marks each field Pass, Warn, or Fail. ReturnVault never submits the brand's form. After you submit it yourself, you can confirm that and mark the registration as done.
+4. **Fill with ReturnVault**: on desktop, open **/autofill** and drag **Fill with ReturnVault** to your bookmarks bar. Copy the autofill packet or open the brand page from the prepared registration, then click the bookmark. The bookmark fills and highlights fields without submitting. On iPhone, use the individual Copy buttons instead.
+
+Label scans, registration preparation, and form reviews use the default OpenAI model (GPT-6.2 Sol, low reasoning). Images are downscaled to at most 1500 pixels on the long side, or 1200 pixels when several screenshots are reviewed together. Web search uses GPT-6 Luna by default to reduce token costs; set **OPENAI_WEB_SEARCH_MODEL** on the extraction Lambda to change it. The search tool itself is billed per search in addition to tokens.
+
+To run the bookmarklet browser tests against three local mock forms:
+
+```bash
+npm install --no-save playwright-core
+npm run test:autofill
+npm run test:autofill -- --real
+```
+
+The optional real-page test opens LG's registration page and fills it with synthetic data without submitting. Set **PLAYWRIGHT_PATH** to use an existing Playwright installation and **CHROME_PATH** to choose a browser.
+
 ## AWS Amplify Gen 2 Architecture (Free-Tier Friendly)
 
 All backend resources are defined as TypeScript code in [`amplify/`](amplify/):

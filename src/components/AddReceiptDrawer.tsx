@@ -18,6 +18,8 @@ import {
   SAMPLE_RECEIPT_PHOTO_PATH,
 } from "@/lib/sample-data";
 import { suggestRegistrationForNewItem } from "@/lib/registration";
+import { ProductLabelScan } from "./ProductLabelScan";
+import { parseLabelData } from "@/lib/registration-packet";
 import type {
   ExtractedLineItem,
   ExtractedReceipt,
@@ -37,6 +39,7 @@ interface EditableDraftItem {
   registrationNeeded?: ExtractedLineItem["registrationNeeded"];
   registrationUrl?: string | null;
   modelNumber?: string | null;
+  labelData?: string | null;
   lowConfidence?: boolean;
 }
 
@@ -157,6 +160,8 @@ export function AddReceiptDrawer({
           warrantyMonths: String(editingItem.warrantyMonths),
           warrantyReason: "",
           serialNumber: editingItem.serialNumber ?? "",
+          labelData: editingItem.labelData ?? null,
+          modelNumber: parseLabelData(editingItem.labelData).modelNumber || null,
         },
       ]);
     } else {
@@ -217,7 +222,10 @@ export function AddReceiptDrawer({
         quantity: String(item.quantity || 1),
         warrantyMonths: String(item.suggestedWarrantyMonths ?? 12),
         warrantyReason: item.warrantyReason || "",
-        serialNumber: item.serialNumber ?? "",
+          serialNumber: item.serialNumber ?? "",
+          labelData: item.modelNumber
+            ? JSON.stringify({ modelNumber: item.modelNumber })
+            : null,
         registrationNeeded: item.registrationNeeded,
         registrationUrl: item.registrationUrl ?? null,
         modelNumber: item.modelNumber ?? null,
@@ -486,6 +494,7 @@ export function AddReceiptDrawer({
 
       return {
         ...registration,
+        labelData: row.labelData ?? null,
         id: editingItem ? editingItem.id : `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         storeName: storeName.trim(),
         orderNumber: orderNumber.trim(),
@@ -1100,6 +1109,30 @@ export function AddReceiptDrawer({
                               placeholder="Needed by most brand registration forms"
                               className="w-full rounded border border-[#E2E5E0] bg-white px-2.5 py-1.5 text-[14px] text-[#12191C] focus:border-[#0F766E] focus:outline-none"
                             />
+                            <div className="mt-2">
+                              <ProductLabelScan
+                                current={row.labelData}
+                                applyLabel="Use reviewed label"
+                                onApply={(values) => {
+                                  setDraftItems((prev) =>
+                                    prev.map((r) => {
+                                      if (r.key !== row.key) return r;
+                                      const previous = parseLabelData(r.labelData);
+                                      return {
+                                        ...r,
+                                        labelData: JSON.stringify(values),
+                                        modelNumber: values.modelNumber || r.modelNumber || null,
+                                        serialNumber:
+                                          values.serialNumber &&
+                                          (values.serialNumber !== previous.serialNumber || !r.serialNumber)
+                                            ? values.serialNumber
+                                            : r.serialNumber,
+                                      };
+                                    })
+                                  );
+                                }}
+                              />
+                            </div>
                             {row.modelNumber && row.modelNumber !== row.serialNumber && (
                               <p className="mt-1 text-[12px] text-[#5E6B73]">
                                 Model: {row.modelNumber} (saved in notes)

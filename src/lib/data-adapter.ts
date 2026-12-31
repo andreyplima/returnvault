@@ -115,9 +115,16 @@ export function upgradeDemoRegistrationStates(
       item.registrationStatus != null ||
       item.registrationDeadline != null ||
       item.serialNumber != null;
-    if (touched) return item;
+    if (touched) {
+      // Older demo data did not store separate product-label details.
+      if (item.labelData === undefined && seed.labelData && item.serialNumber === seed.serialNumber) {
+        return { ...item, labelData: seed.labelData };
+      }
+      return item;
+    }
     return {
       ...item,
+      labelData: seed.labelData ?? null,
       serialNumber: seed.serialNumber ?? null,
       registrationNeeded: seed.registrationNeeded ?? null,
       registrationDeadline: seed.registrationDeadline ?? null,
@@ -150,6 +157,7 @@ function asRegStatus(value: unknown): RegistrationStatus | null {
 function registrationFieldsForCloud(item: TrackedItem) {
   return {
     serialNumber: item.serialNumber || null,
+    labelData: item.labelData || null,
     registrationNeeded: item.registrationNeeded ?? null,
     registrationDeadline: item.registrationDeadline || null,
     registrationUrl: item.registrationUrl || null,
@@ -315,6 +323,7 @@ export async function loadAmplifyCloudItems(): Promise<TrackedItem[]> {
       notes: row.notes ?? "",
       createdAt: row.createdAt,
       serialNumber: row.serialNumber ?? null,
+      labelData: row.labelData ?? null,
       registrationNeeded: asNeeded(row.registrationNeeded),
       registrationDeadline: row.registrationDeadline ?? null,
       registrationUrl: row.registrationUrl ?? null,
