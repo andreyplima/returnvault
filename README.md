@@ -43,7 +43,7 @@ ReturnVault was built with AI coding tools, including Grok, Gemini, and Claude C
 aws agent-toolkit add-skill --skill-name aws-amplify
 ```
 
-The skill's guidance shows up in the code: the backend is defined with Amplify Gen 2 `define*` functions, records are locked to their owner, the reminder function lives in the data stack to avoid circular dependencies, extra AWS resources go through `backend.createStack`, and the sign-in screen handles the sign-in steps Cognito can return.
+The review checked the backend against the skill's guidance: Amplify Gen 2 `define*` functions, records locked to their owner, and the reminder function kept in the data stack to avoid circular dependencies. The fixes that followed put the daily usage limits in their own `backend.createStack` and made the sign-in screen handle the sign-in steps Cognito can return.
 
 ## AWS architecture
 
