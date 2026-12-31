@@ -37,7 +37,7 @@ Every value read from a receipt can be edited, and missing values stay empty ins
 
 ## How it was built
 
-ReturnVault was built with AI coding agents using the **AWS Agent Toolkit Amplify skill** (`aws-amplify`). The app was built with Grok using the skill. Claude Code then reviewed it and made fixes, using the same skill.
+ReturnVault was first built with AI coding tools in AWS Amplify Gen 2. Before submission, the backend was reviewed and hardened with the **AWS Amplify skill** (`amplify-workflow`). The review log is in [`docs/amplify-skill-review.md`](docs/amplify-skill-review.md).
 
 ```bash
 aws agent-toolkit add-skill --skill-name aws-amplify
@@ -88,7 +88,7 @@ A new Amazon SES account is in a **sandbox**: it can send only to addresses you 
 
 ### Account code emails
 
-Sign-up and password codes come from Amazon Cognito's shared address, which often lands in spam. To send them from your own domain, set `AUTH_FROM_EMAIL` when you publish the backend. **Do this only after SES production access is approved.** In the SES sandbox, codes would reach verified addresses only, so nobody new could sign up. The domain must be verified in SES in the same region.
+Sign-up and password codes come from Amazon Cognito's default sender. Leave `AUTH_FROM_EMAIL` unset so those emails keep using that default sender. The optional switch can send them through Amazon SES from another verified address, but only after SES production access is approved. In the SES sandbox, codes would reach verified addresses only, so nobody new could sign up.
 
 ### Registration links
 
