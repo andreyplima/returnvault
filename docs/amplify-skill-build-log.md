@@ -51,7 +51,10 @@ The AI prompts, the photo resizing code, and the code that safely opens brand we
 - **Old against new:** both versions got the same made-up inputs: 600 reminder runs, 300 emails on request, 4,000 receipts, 1,500 AI function calls, 200 searches of a brand website, and 12 photos. Results matched, apart from the repeated links described above.
 - **Templates:** the user accounts, all five data tables, the usage counters, and the photo bucket are identical in the old and new templates. Nothing is removed. One function and its role are added. No stack depends on another in a circle.
 
-These checks ran without an AWS account. They do not replace a test of the published backend.
+The checks above ran without an AWS account.
+
+- **A temporary copy on AWS, December 31, 2026:** the whole backend was published as a separate Amplify sandbox with Node 22, checked, and deleted. The publish finished with no failed resource. Visitors without an account were refused. Saving, listing, changing and deleting an item worked. The three operations reached their functions, and each function refused a call from someone not signed in. The daily limits counted every AI call. The scheduled run read the tables and finished.
+- **Not covered by the copy:** it had no OpenAI key, so OpenAI refused its requests, and no person signed in to it. The copy was a fresh start, not an update of the live backend.
 
 ## Left for later
 

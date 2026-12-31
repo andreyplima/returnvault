@@ -122,7 +122,7 @@ npm run test:autofill
 
 ## Deploy
 
-You need AWS credentials for the account that owns the Amplify app. Publish the backend first, because the website relies on it. Every publish so far used Node.js 20. The backend also builds on Node 22, but no publish has been run with it yet.
+You need AWS credentials for the account that owns the Amplify app. Publish the backend first, because the website relies on it. Use Node.js 22. The first version of the backend was published with Node 20 and fails on 22. The rebuilt one was published to a temporary test copy with Node 22 on December 31, 2026.
 
 1. Store the OpenAI key as an Amplify secret named `OPENAI_API_KEY`. For a personal test backend, run `npx ampx sandbox secret set OPENAI_API_KEY`.
 2. Optional, for reminder emails: verify a sender address in Amazon SES.
