@@ -177,6 +177,63 @@ export function inferCategoryAndWarranty(
   };
 }
 
+const MAX_PRINTED_RETURN_DAYS = 730;
+
+/**
+ * Finds a return window written on the receipt or order email. Returns null
+ * when none is written, or when two different windows appear, because then a
+ * person has to choose.
+ */
+export function findPrintedReturnDays(text: string): number | null {
+  const found = new Set<number>();
+  // Policies often wrap onto a second line, so sentences are what matter.
+  for (const sentence of text.replace(/\s+/g, " ").split(/(?<=[a-z)])[.;!]\s|\.\s*$/i)) {
+    // "Refunds are processed in 5 days" is about timing, not the window.
+    const cleaned = sentence
+      .replace(/\b\d{1,3}[\s-]*days?\b[^.;]{0,20}?\b(?:warranty|guarantee)\b/gi, " ")
+      .replace(
+        /\b(?:refunds?|credits?|process\w*|issued)\b[^.;]{0,40}?\b\d{1,3}(?:\s*(?:-|to)\s*\d{1,3})?[\s-]*(?:business\s+)?days?\b/gi,
+        " "
+      )
+      .replace(
+        /\b(?:ship\w*|deliver\w*|arriv\w*|warranty|guarantee)\b(?:(?!\breturn)[^.;]){0,40}?\b\d{1,3}(?:\s*(?:-|to)\s*\d{1,3})?[\s-]*(?:business\s+)?days?\b/gi,
+        " "
+      );
+    const patterns = [
+      /\breturn(?:s|ed|able)?\b[^.;$]{0,45}?\b(\d{1,3})[\s-]*days?\b/gi,
+      /\b(\d{1,3})[\s-]*days?\b[^.;$]{0,20}?\breturns?\b/gi,
+    ];
+    for (const pattern of patterns) {
+      for (const match of cleaned.matchAll(pattern)) {
+        const days = Number(match[1]);
+        if (days >= 1 && days <= MAX_PRINTED_RETURN_DAYS) found.add(days);
+      }
+    }
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
+/** A window written on the receipt always wins over an estimate. */
+export function chooseReturnWindow(
+  printedDays: number | null,
+  storeName: string,
+  categories: string[]
+): { days: number; reason: string } {
+  if (
+    printedDays !== null &&
+    Number.isInteger(printedDays) &&
+    printedDays >= 1 &&
+    printedDays <= MAX_PRINTED_RETURN_DAYS
+  ) {
+    return {
+      days: printedDays,
+      reason: `Your receipt states a ${printedDays}-day return window. Check it for exceptions.`,
+    };
+  }
+  const estimate = suggestReturnWindow(storeName, categories);
+  return { days: estimate.days, reason: "Estimate: " + estimate.reason };
+}
+
 export function suggestReturnWindow(
   storeName: string,
   categories: string[]

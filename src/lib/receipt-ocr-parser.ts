@@ -1,8 +1,9 @@
 import { withRegistrationSuggestions } from "./extractor";
 import {
+  chooseReturnWindow,
+  findPrintedReturnDays,
   inferCategoryAndWarranty,
   RETAILER_POLICIES,
-  suggestReturnWindow,
 } from "./retailers";
 import type { ExtractedLineItem, ExtractedReceipt } from "./types";
 
@@ -608,13 +609,17 @@ export function parseReceiptText(
     for (const it of items) it.lowConfidence = true;
   }
 
-  const ret = suggestReturnWindow(storeName, items.map((i) => i.category));
+  const ret = chooseReturnWindow(
+    findPrintedReturnDays(lines.join("\n")),
+    storeName,
+    items.map((i) => i.category)
+  );
   return withRegistrationSuggestions({
     storeName,
     orderNumber: order.value,
     purchaseDate,
     suggestedReturnDays: ret.days,
-    returnPolicyReason: "Estimate — " + ret.reason,
+    returnPolicyReason: ret.reason,
     extractionEngine: "browser-ocr",
     confidenceNote:
       "Read on this device. Compare the details with your receipt; highlighted fields were missing or hard to read.",

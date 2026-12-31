@@ -5,7 +5,9 @@ import { runReminderHandler } from "../../amplify/functions/send-reminders/handl
 import { getBookmarklet } from "./bookmarklet";
 import { dueLeadDay, dueRegistrationStep, easternDate } from "./reminder-rules";
 import { suggestRegistrationForNewItem } from "./registration";
-import { matchRetailerPolicy } from "./retailers";
+import { parseOrderEmailLocally } from "./extractor";
+import { parseReceiptText } from "./receipt-ocr-parser";
+import { findPrintedReturnDays, matchRetailerPolicy } from "./retailers";
 
 type Input = {
   TableName?: string;
@@ -205,6 +207,44 @@ describe("correct data", () => {
     expect(matchRetailerPolicy("REI Co-op")?.canonicalName).toMatch(/REI/);
     expect(matchRetailerPolicy("bestbuy.com")?.canonicalName).toBe("Best Buy");
     expect(suggestRegistrationForNewItem("Instant coffee", "").registrationUrl).toBeNull();
+  });
+
+  it("uses the return window printed on the receipt, and only a clear one", () => {
+    const cases: [string, number | null][] = [
+      ["RETURN POLICY: 90 DAYS STANDARD", 90],
+      ["RETURN POLICY\n15 DAYS FROM PURCHASE DATE", 15],
+      ["Returns accepted within 30 days.", 30],
+      ["45-day returns on all items", 45],
+      ["Free returns within 30 days of delivery", 30],
+      ["Delivered in 2 days. Return it within 28 days of delivery.", 28],
+      ["You may return items within 60 days. Refunds are issued in 5 days.", 60],
+      ["1 YEAR WARRANTY\n90 DAY WARRANTY\nRETURNS WITHIN 14 DAYS", 14],
+      ["Your return is processed in 10 business days.", null],
+      ["Refunds for returns take 7 to 10 days", null],
+      ["Returns: 30 days. Electronics returns: 15 days.", null],
+      ["Ships in 3 days. Order total $30.00", null],
+      ["Thank you for shopping", null],
+    ];
+    for (const [text, days] of cases) expect([text, findPrintedReturnDays(text)]).toEqual([text, days]);
+  });
+
+  it("prefers the printed return window in every reader and labels estimates", () => {
+    const base = {
+      storeName: "Target", purchaseDate: "2027-01-02", orderNumber: "1",
+      items: [{ itemName: "Lamp", price: 10, quantity: 1 }], total: 10,
+    };
+    expect(normalizeReceipt({ ...base, returnWindowDays: 45 })).toMatchObject({
+      suggestedReturnDays: 45,
+      returnPolicyReason: expect.stringContaining("Your receipt states a 45-day"),
+    });
+    for (const bad of [null, 0, -3, 5000, 2.5, "45"]) {
+      const receipt = normalizeReceipt({ ...base, returnWindowDays: bad });
+      expect(receipt.suggestedReturnDays).toBe(90);
+      expect(receipt.returnPolicyReason).toMatch(/^Estimate: /);
+    }
+    const text = "Demo Online Store\nOrder #DOS-1001\nOrder date: December 28, 2026\nWireless Mouse M-10  $29.99\nReturns accepted within 21 days.";
+    expect(parseOrderEmailLocally(text).suggestedReturnDays).toBe(21);
+    expect(parseReceiptText(text).suggestedReturnDays).toBe(21);
   });
 
   it("never saves a model number as the serial number", () => {
