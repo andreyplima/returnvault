@@ -18,6 +18,10 @@ const backend = defineBackend({
   sendReminders,
 });
 
+// Guest access is on by default in Amplify Gen 2. ReturnVault only stores data
+// and receipt images for signed-in users, so unauthenticated identities are off.
+backend.auth.resources.cfnResources.cfnIdentityPool.allowUnauthenticatedIdentities = false;
+
 // Daily usage counters. Its own stack and table, so nothing depends in a circle
 // on the app data. Rows delete themselves after three days.
 const usageTable = new Table(backend.createStack("usage-limits"), "UsageCounters", {
@@ -149,10 +153,19 @@ backend.sendReminders.resources.lambda.addToRolePolicy(
   })
 );
 
+// Limit SES to identities in this account and region. Email reminders stay
+// paused while SES_FROM_EMAIL is unset.
+const reminderStack = Stack.of(backend.sendReminders.resources.lambda);
 backend.sendReminders.resources.lambda.addToRolePolicy(
   new PolicyStatement({
     effect: Effect.ALLOW,
     actions: ["ses:SendEmail", "ses:SendRawEmail"],
-    resources: ["*"],
+    resources: [
+      reminderStack.formatArn({
+        service: "ses",
+        resource: "identity",
+        resourceName: "*",
+      }),
+    ],
   })
 );
