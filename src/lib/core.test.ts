@@ -3,6 +3,7 @@ import {
   buildReminderEmailText,
   runReminderHandler,
 } from "../../amplify/functions/send-reminders/handler";
+import { sendRequestedReminder } from "../../amplify/functions/send-reminder-email/handler";
 import { composeClaimLetterLocally } from "./claim-writer";
 import { refreshOutdatedSamples, resetDemoSamplesOnly, saveLocalItems } from "./data-adapter";
 import {
@@ -310,7 +311,7 @@ Your pickup order is ready.`;
 
     // Rejects AppSync sendReminderEmail calls when email_verified is false
     await expect(
-      runReminderHandler(
+      sendRequestedReminder(
         {
           arguments: {
             kind: "return",
