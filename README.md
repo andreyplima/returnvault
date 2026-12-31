@@ -37,13 +37,13 @@ Every value read from a receipt can be edited, and missing values stay empty ins
 
 ## How it was built
 
-ReturnVault was first built with AI coding tools in AWS Amplify Gen 2. Before submission, the backend was reviewed and hardened with the **AWS Amplify skill** (`amplify-workflow`). The review log is in [`docs/amplify-skill-review.md`](docs/amplify-skill-review.md).
+ReturnVault was built with AI coding tools, including Grok, Gemini, and Claude Code, on AWS Amplify Gen 2. The first version and the features added on December 30, 2026 were made without the **AWS Agent Toolkit Amplify skill** (`aws-amplify`). On December 31, the skill guided a review of the backend and the fixes that followed. The log of the last review is in [`docs/amplify-skill-review.md`](docs/amplify-skill-review.md).
 
 ```bash
 aws agent-toolkit add-skill --skill-name aws-amplify
 ```
 
-The skill's guidance shows up in the code: the backend is defined with Amplify Gen 2 `define*` functions, records are locked to their owner, the reminder function lives in the data stack to avoid circular dependencies, extra AWS resources go through `backend.createStack`, and the sign-in screen handles the sign-in steps Cognito can return.
+The review checked the backend against the skill's guidance: Amplify Gen 2 `define*` functions, records locked to their owner, and the reminder function kept in the data stack to avoid circular dependencies. The fixes that followed put the daily usage limits in their own `backend.createStack` and made the sign-in screen handle the sign-in steps Cognito can return.
 
 ## AWS architecture
 
