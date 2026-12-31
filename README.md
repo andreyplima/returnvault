@@ -114,13 +114,14 @@ npm run test:autofill
 
 ## Deploy
 
-You need AWS credentials for the account that owns the Amplify app. Publish the backend first, because the website relies on it.
+You need AWS credentials for the account that owns the Amplify app. Publish the backend first, because the website relies on it. **Use Node.js 20 for the backend step:** the Amplify command in this project stops with "Cannot find module" on Node 22 and 24.
 
 1. Store the OpenAI key as an Amplify secret named `OPENAI_API_KEY`. For a personal test backend, run `npx ampx sandbox secret set OPENAI_API_KEY`.
 2. Verify a sender address in Amazon SES.
 3. Publish the backend. Always set `SES_FROM_EMAIL`, or it goes back to a placeholder.
    ```bash
    CI=1 SES_FROM_EMAIL=you@your-domain.example \
+     NEXT_PUBLIC_APP_URL=https://main.<amplify-app-id>.amplifyapp.com \
      npx ampx pipeline-deploy --branch main --app-id <amplify-app-id> --outputs-out-dir .
    ```
 4. Publish the website.
