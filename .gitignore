@@ -24,3 +24,6 @@ npm-debug.log*
 
 # Static export deploy artifact
 returnvault-static.zip
+
+# OCR runtime assets copied from node_modules at build time
+/public/ocr/

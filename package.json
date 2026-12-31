@@ -10,7 +10,9 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "ampx:sandbox": "npx ampx sandbox"
+    "ampx:sandbox": "npx ampx sandbox",
+    "prebuild": "node scripts/copy-ocr-assets.mjs",
+    "predev": "node scripts/copy-ocr-assets.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.800.0",
@@ -21,12 +23,14 @@
     "lucide-react": "^0.511.0",
     "next": "^15.5.31",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@aws-amplify/backend": "^1.25.1",
     "@aws-amplify/backend-cli": "^1.10.1",
     "@tailwindcss/postcss": "^4.1.11",
+    "@tesseract.js-data/eng": "^1.0.0",
     "@types/aws-lambda": "^8.10.149",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",

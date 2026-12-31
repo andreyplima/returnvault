@@ -49,6 +49,8 @@ export interface ExtractedLineItem {
   registrationNeeded?: RegistrationNeeded;
   registrationUrl?: string | null;
   serialNumber?: string | null;
+  modelNumber?: string | null;
+  lowConfidence?: boolean;
 }
 
 export interface ExtractedReceipt {
@@ -57,9 +59,13 @@ export interface ExtractedReceipt {
   purchaseDate: string;
   suggestedReturnDays: number;
   returnPolicyReason: string;
-  extractionEngine: "bedrock" | "local-parser";
+  extractionEngine: "bedrock" | "local-parser" | "browser-ocr";
   confidenceNote: string;
   items: ExtractedLineItem[];
+  subtotal?: number | null;
+  tax?: number | null;
+  total?: number | null;
+  lowConfidenceFields?: ("storeName" | "purchaseDate" | "orderNumber" | "items" | "total")[];
 }
 
 export interface ReminderPreference {

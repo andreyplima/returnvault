@@ -52,6 +52,7 @@ PY
 cp amplify_outputs.json public/amplify_outputs.json
 export NEXT_PUBLIC_BACKEND_MODE="${NEXT_PUBLIC_BACKEND_MODE:-amplify}"
 export NEXT_TELEMETRY_DISABLED=1
+node scripts/copy-ocr-assets.mjs
 npx next build
 
 test -f out/index.html

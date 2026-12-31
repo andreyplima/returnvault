@@ -17,6 +17,7 @@ import {
   getWarrantyStatus,
 } from "@/lib/dates";
 import type { ClaimLetterResult, ClaimType, TrackedItem } from "@/lib/types";
+import { composeClaimTemplate, getSupportLink } from "@/lib/claim-template";
 
 interface ClaimLetterDrawerProps {
   item: TrackedItem | null;
@@ -30,6 +31,22 @@ const CLAIM_MODES: { value: ClaimType; label: string }[] = [
   { value: "warranty", label: "Warranty claim" },
   { value: "exception", label: "Late exception" },
 ];
+
+function withClaimTimeout<T>(task: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Cloud drafting timed out.")), 10_000);
+    task.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      }
+    );
+  });
+}
 
 export function ClaimLetterDrawer({
   item,
@@ -77,28 +94,22 @@ export function ClaimLetterDrawer({
         status: targetItem.status,
       };
       let data: ClaimLetterResult;
+      const fallback = () =>
+        composeClaimTemplate(targetItem, mode, note, signer);
       if (process.env.NEXT_PUBLIC_BACKEND_MODE === "amplify") {
-        const { invokeAmplifyDraftClaim } = await import("@/lib/data-adapter");
-        data = await invokeAmplifyDraftClaim({
+        data = await withClaimTimeout(
+          import("@/lib/data-adapter").then(({ invokeAmplifyDraftClaim }) =>
+            invokeAmplifyDraftClaim({
           claimType: mode,
           ...safeClaimItem,
           issueDescription: note,
           customerName: signer,
-        });
+            })
+          )
+        );
+        if (!data || !data.body) throw new Error("Empty cloud draft.");
       } else {
-        const res = await fetch("/api/claim", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            item: safeClaimItem,
-            claimType: mode,
-            issueDescription: note,
-            customerName: signer,
-          }),
-        });
-        const json = (await res.json()) as ClaimLetterResult & { error?: string };
-        if (!res.ok) throw new Error(json.error || "Could not draft letter.");
-        data = json;
+        data = fallback();
       }
       if (seq !== reqSeqRef.current) return;
       setSubject(data.subject);
@@ -106,11 +117,18 @@ export function ClaimLetterDrawer({
       setEngine(data.engine);
       } catch (err) {
         if (seq !== reqSeqRef.current) return;
-        setSubject("");
-        setBody("");
-        setErrorMessage(
-          err instanceof Error ? err.message : "Could not draft letter."
-        );
+        try {
+          const data = composeClaimTemplate(targetItem, mode, note, signer);
+          setSubject(data.subject);
+          setBody(data.body);
+          setEngine(data.engine);
+        } catch {
+          setSubject("");
+          setBody("");
+          setErrorMessage(
+            err instanceof Error ? err.message : "Could not draft letter."
+          );
+        }
       } finally {
         if (seq === reqSeqRef.current) {
           setLoading(false);
@@ -320,6 +338,38 @@ export function ClaimLetterDrawer({
                 </button>
               </div>
 
+              {engine !== "bedrock" && body && !loading && (
+                <div
+                  role="note"
+                  data-testid="claim-template-notice"
+                  className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-3 text-[13px] text-[#3F3214]"
+                >
+                  <p className="text-[14px] font-semibold">
+                    Template letter — edit before sending
+                  </p>
+                  <p className="mt-1">
+                    {process.env.NEXT_PUBLIC_BACKEND_MODE === "amplify"
+                      ? "AI drafting is unavailable right now. "
+                      : ""}
+                    This template was filled in from your saved purchase details. Review it and replace any bracketed text.
+                     To include a new issue description or name, enter it above and select Regenerate.
+                  </p>
+                  {(() => {
+                    const support = getSupportLink(item);
+                    return support ? (
+                      <a
+                        href={support.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-block font-medium text-[#0F766E] underline"
+                      >
+                        Open {support.brand} support
+                      </a>
+                    ) : null;
+                  })()}
+                </div>
+              )}
+
               <div className="space-y-3">
                 <div>
                   <label
@@ -348,7 +398,7 @@ export function ClaimLetterDrawer({
                     <span className="text-[13px] text-[#5E6B73]">
                       {engine === "bedrock"
                         ? "Drafted by Amazon Bedrock"
-                        : "Ready to edit or send"}
+                        : "Editable template"}
                     </span>
                   </div>
                   <textarea
