@@ -41,6 +41,19 @@ export function getBackendMode(): BackendMode {
     : "local";
 }
 
+/** True when this browser holds an Amplify sign-in, even before it is checked. */
+export function hasStoredCloudSession(): boolean {
+  if (getBackendMode() !== "amplify" || typeof document === "undefined") return false;
+  if (document.cookie.includes("CognitoIdentityServiceProvider.")) return true;
+  try {
+    return Object.keys(window.localStorage).some((k) =>
+      k.startsWith("CognitoIdentityServiceProvider.")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function detectCloudConnectionState(): Promise<{
   state: CloudConnectionState;
   email: string;
@@ -90,7 +103,7 @@ export function loadLocalItems(
     }
     const parsed = JSON.parse(raw) as TrackedItem[];
     return Array.isArray(parsed)
-      ? upgradeDemoRegistrationStates(parsed)
+      ? refreshOutdatedSamples(parsed)
       : buildDemoItems();
   } catch {
     return buildDemoItems();
@@ -98,41 +111,15 @@ export function loadLocalItems(
 }
 
 /**
- * Demo receipts saved before the warranty registration helper existed have no
- * registration fields. Fill them from the current demo seed so the demo shows
- * registration states. User receipts and demo receipts the user already touched
- * (any registration field set) are left alone.
+ * Browsers that opened an earlier version still hold sample purchases with old
+ * ids. Swap those for the current samples and keep everything the person added.
  */
-export function upgradeDemoRegistrationStates(
-  items: TrackedItem[]
-): TrackedItem[] {
-  const seeds = new Map(buildDemoItems().map((d) => [d.id, d]));
-  return items.map((item) => {
-    const seed = seeds.get(item.id);
-    if (!seed || !item.id.startsWith("demo-")) return item;
-    const touched =
-      item.registrationNeeded != null ||
-      item.registrationStatus != null ||
-      item.registrationDeadline != null ||
-      item.serialNumber != null;
-    if (touched) {
-      // Older demo data did not store separate product-label details.
-      if (item.labelData === undefined && seed.labelData && item.serialNumber === seed.serialNumber) {
-        return { ...item, labelData: seed.labelData };
-      }
-      return item;
-    }
-    return {
-      ...item,
-      labelData: seed.labelData ?? null,
-      serialNumber: seed.serialNumber ?? null,
-      registrationNeeded: seed.registrationNeeded ?? null,
-      registrationDeadline: seed.registrationDeadline ?? null,
-      registrationUrl: seed.registrationUrl ?? null,
-      registrationStatus: seed.registrationStatus ?? null,
-      registeredOn: seed.registeredOn ?? null,
-    };
-  });
+export function refreshOutdatedSamples(items: TrackedItem[]): TrackedItem[] {
+  const seeds = buildDemoItems();
+  const known = new Set(seeds.map((d) => d.id));
+  const isSample = (item: TrackedItem) => item.id.startsWith("demo-");
+  if (!items.some((item) => isSample(item) && !known.has(item.id))) return items;
+  return [...items.filter((item) => !isSample(item)), ...seeds];
 }
 
 const NEEDED_VALUES: RegistrationNeeded[] = ["yes", "no", "unknown"];
@@ -181,7 +168,7 @@ export function saveLocalItems(
     return {
       ok: false,
       error:
-        "Browser storage quota is full. Remove a large receipt photo or sign in to AWS Amplify S3 Vault; your change was not saved.",
+        "This browser is out of storage space, so your change was not saved. Remove a large receipt photo, or sign in to save photos to your account.",
     };
   }
 }
@@ -214,7 +201,7 @@ export function saveLocalPrefs(
   } catch {
     return {
       ok: false,
-      error: "Could not persist reminder preferences (storage quota exceeded).",
+      error: "Could not save your reminder settings because this browser is out of storage space.",
     };
   }
 }
@@ -248,7 +235,7 @@ export function saveLocalLogs(
   } catch {
     return {
       ok: false,
-      error: "Could not persist reminder log (storage quota exceeded).",
+      error: "Could not save the reminder history because this browser is out of storage space.",
     };
   }
 }
@@ -340,7 +327,7 @@ async function getCurrentUserPrefKey(): Promise<string> {
   const session = await fetchAuthSession();
   const sub = session.tokens?.idToken?.payload?.sub;
   if (typeof sub !== "string" || !sub.trim()) {
-    throw new Error("Authenticated Cognito user sub is required.");
+    throw new Error("Sign in again to save your settings.");
   }
   return `pref:${sub.trim()}`;
 }
@@ -456,7 +443,7 @@ export async function uploadReceiptImageToAmplifyVault(
   const session = await fetchAuthSession();
   const identityId = session.identityId;
   if (!identityId) {
-    throw new Error("Cognito identityId is required for private S3 vault upload.");
+    throw new Error("Sign in again to upload receipt photos.");
   }
   const response = await fetch(dataUrl);
   const blob = await response.blob();
@@ -521,7 +508,7 @@ export async function saveItemsToAmplifyCloud(
           notes: item.notes || null,
           ...registrationFieldsForCloud(item),
         });
-        if (!upd.data) throw new Error("Amplify Data update failed.");
+        if (!upd.data) throw new Error("Could not save your changes.");
         savedOut.push({
           ...item,
           ...(uploadedS3Path
@@ -549,7 +536,7 @@ export async function saveItemsToAmplifyCloud(
           notes: item.notes || null,
           ...registrationFieldsForCloud(item),
         });
-        if (!created.data) throw new Error("Amplify Data create failed.");
+        if (!created.data) throw new Error("Could not save this purchase.");
         createdIds.push(created.data.id);
         savedOut.push({
           ...item,
@@ -578,7 +565,7 @@ export async function updateAmplifyItemStatus(
 ): Promise<void> {
   const client = getAmplifyDataClient();
   const res = await client.models.TrackedItem.update({ id, status });
-  if (!res.data) throw new Error("Failed to update item status in Amplify Data.");
+  if (!res.data) throw new Error("Could not update this purchase.");
 }
 
 export async function updateAmplifyItemRegistration(
@@ -590,7 +577,7 @@ export async function updateAmplifyItemRegistration(
     ...registrationFieldsForCloud(item),
   });
   if (!res.data) {
-    throw new Error("Failed to update registration details in Amplify Data.");
+    throw new Error("Could not save the registration details.");
   }
 }
 
@@ -612,7 +599,7 @@ export async function deleteAmplifyItem(
   }
 
   const res = await client.models.TrackedItem.delete({ id: item.id });
-  if (!res.data) throw new Error("Failed to delete item from Amplify Data.");
+  if (!res.data) throw new Error("Could not delete this purchase.");
 }
 
 async function downscaleForCloud(dataUrl: string): Promise<Blob> {
@@ -675,7 +662,7 @@ export async function invokeAmplifyExtract(params: {
       }
       const session = await fetchAuthSession();
       if (!session.identityId || !session.tokens?.idToken) {
-        throw new Error("Sign in to use cloud extraction.");
+        throw new Error("Sign in to use AI receipt reading.");
       }
       idToken = session.tokens.idToken.toString();
       const blob = await downscaleForCloud(params.imageBase64);
@@ -701,7 +688,7 @@ export async function invokeAmplifyExtract(params: {
       ...(tempPath ? { imagePath: tempPath, idToken } : {}),
     });
     if (!res.data) {
-      throw new Error(res.errors?.[0]?.message || "Cloud extraction failed.");
+      throw new Error(res.errors?.[0]?.message || "AI receipt reading failed.");
     }
     const parsed = (
       typeof res.data === "string" ? JSON.parse(res.data) : res.data
@@ -764,7 +751,7 @@ export async function invokeAmplifyDraftClaim(params: {
     supportUrl: params.supportUrl || undefined,
   });
   if (!res.data) {
-    throw new Error(res.errors?.[0]?.message || "Amplify Bedrock claim draft failed.");
+    throw new Error(res.errors?.[0]?.message || "AI could not write the letter.");
   }
   const parsed =
     typeof res.data === "string"
@@ -798,7 +785,7 @@ export async function invokeAmplifySendReminder(params: {
     orderNumber: params.orderNumber || undefined,
   });
   if (!res.data) {
-    throw new Error(res.errors?.[0]?.message || "Amplify SES reminder failed.");
+    throw new Error(res.errors?.[0]?.message || "Could not send the reminder.");
   }
   const payload =
     typeof res.data === "string"

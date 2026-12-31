@@ -60,7 +60,7 @@ export default function AutofillHelpPage() {
       <h2 className="mt-7 text-lg font-semibold">Use it</h2>
       <ol className="mt-2 list-decimal space-y-2 pl-5 text-[14px] text-[#47545C]">
         <li>Open a purchase in ReturnVault and click <strong>Prepare registration</strong>. Review the details.</li>
-        <li>Click <strong>Copy autofill packet</strong>, then open the brand's registration page. Or click <strong>Open brand page for autofill</strong>, which keeps the packet in the part of the URL after #. That part is not sent to the website.</li>
+        <li>Click <strong>Copy autofill packet</strong>, then open the brand's registration page. Or click <strong>Open brand page for autofill</strong>, which copies the packet and opens the page for you. Your details stay on your clipboard and are never put in the link.</li>
         <li>Click <strong>Fill with ReturnVault</strong> in your bookmarks bar. Allow clipboard access if the browser asks. If access is blocked, paste the copied packet into the prompt.</li>
         <li>Check the highlighted fields and the summary, complete anything missing, and submit the form yourself.</li>
       </ol>

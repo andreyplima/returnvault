@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Practice registration form | ReturnVault demo</title>
+<style>
+  body { margin: 0; background: #f5f6f4; color: #12191c; font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 560px; margin: 0 auto; padding: 24px 20px 48px; }
+  .note { background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 12px 14px; font-size: 15px; }
+  h1 { font-size: 24px; line-height: 1.25; margin: 20px 0 8px; }
+  form { background: #fff; border: 1px solid #e2e5e0; border-radius: 8px; padding: 16px; }
+  label { display: block; margin: 0 0 12px; font-size: 14px; color: #47545c; }
+  input { display: block; width: 100%; height: 44px; box-sizing: border-box; margin-top: 4px; padding: 0 12px;
+    border: 1px solid #c7cdc5; border-radius: 4px; font: inherit; font-size: 16px; color: #12191c; background: #fff; }
+  button { height: 44px; padding: 0 18px; border: 0; border-radius: 4px; background: #0f766e; color: #fff; font: inherit; font-weight: 600; }
+  a { color: #0f766e; }
+</style>
+</head>
+<body>
+<main>
+  <a href="/">Back to ReturnVault</a>
+  <h1>Practice registration form</h1>
+  <p class="note"><strong>This is not a real brand.</strong> It ships with the ReturnVault demo so you can try copying or autofilling registration details. Nothing you type here is sent or saved.</p>
+  <form id="form" autocomplete="off">
+    <label>First name<input name="firstName"></label>
+    <label>Last name<input name="lastName"></label>
+    <label>Email address<input name="email" type="email"></label>
+    <label>Phone number<input name="phone" type="tel"></label>
+    <label>Street address<input name="address1"></label>
+    <label>City<input name="city"></label>
+    <label>State<input name="state"></label>
+    <label>ZIP code<input name="zip"></label>
+    <label>Model number<input name="modelNumber"></label>
+    <label>Serial number<input name="serialNumber"></label>
+    <label>Purchase date<input name="purchaseDate" type="date"></label>
+    <label>Place of purchase<input name="retailer"></label>
+    <button type="submit">Submit practice form</button>
+  </form>
+  <p id="done" role="status"></p>
+</main>
+<script>
+  document.getElementById("form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    document.getElementById("done").textContent =
+      "Practice complete. Nothing was sent. Go back to ReturnVault and mark the item as registered.";
+  });
+</script>
+</body>
+</html>

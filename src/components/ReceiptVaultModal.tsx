@@ -206,7 +206,7 @@ export function ReceiptVaultModal({
                       <ShieldCheck className="h-4 w-4" />
                       {cloudState === "connected" && !item.id.startsWith("demo-")
                         ? "Amazon S3 private vault"
-                        : "Stored locally (unfaded)"}
+                        : "Saved in this browser"}
                     </dd>
                   </div>
                   {item.notes && (

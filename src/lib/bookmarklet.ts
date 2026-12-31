@@ -52,17 +52,7 @@ async function returnVaultAutofill() {
   function parse(raw: string | null | undefined): Packet | null {
     if (!raw || raw.length > 30000) return null;
     try {
-      let s = raw.trim();
-      const idx = s.indexOf("#rv=");
-      if (idx >= 0) s = s.slice(idx + 4).split("&")[0];
-      else if (s.startsWith("rv=")) s = s.slice(3);
-      if (!s.startsWith("{")) {
-        s = decodeURIComponent(s).replace(/-/g, "+").replace(/_/g, "/");
-        while (s.length % 4) s += "=";
-        const bin = atob(s);
-        s = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-      }
-      const data = JSON.parse(s);
+      const data = JSON.parse(raw.trim());
       if (!data || data.rv !== 1 || !data.f || typeof data.f !== "object" || Array.isArray(data.f)) return null;
       const out: Packet = {};
       for (const k of Object.keys(names)) {
@@ -75,23 +65,13 @@ async function returnVaultAutofill() {
     }
   }
 
+  // Personal details travel only on the clipboard, never in a link: the
+  // brand's own scripts can read the whole page address.
   let packet: Packet | null = null;
-  if (location.hash.startsWith("#rv=")) {
-    packet = parse(location.hash);
-    if (packet) {
-      try {
-        history.replaceState(history.state, "", location.pathname + location.search);
-      } catch {
-        // Leave the fragment if the page prevents changing history.
-      }
-    }
-  }
-  if (!packet) {
-    try {
-      packet = parse(await navigator.clipboard.readText());
-    } catch {
-      // Clipboard access can be blocked by the browser or the website.
-    }
+  try {
+    packet = parse(await navigator.clipboard.readText());
+  } catch {
+    // Clipboard access can be blocked by the browser or the website.
   }
   if (!packet) {
     const pasted = window.prompt(

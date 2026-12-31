@@ -283,7 +283,7 @@ export function RegistrationCard({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor={"reg-serial-" + item.id} className="mb-1 block text-[13px] text-[#5E6B73]">
-              Model / serial number
+              Serial number
             </label>
             <div className="flex gap-1.5">
               <input

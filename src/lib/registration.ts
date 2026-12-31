@@ -1,4 +1,10 @@
 import { addDays, daysBetween, formatShortDate } from "./dates";
+import { containsPhrase } from "./retailers";
+import {
+  REGISTRATION_STEPS,
+  dueRegistrationStep,
+  wantsRegistrationReminder,
+} from "./reminder-rules";
 import type {
   RegistrationNeeded,
   RegistrationStatus,
@@ -25,18 +31,20 @@ export interface BrandRegistrationEntry {
   /** Official registration page, only when verified to load. */
   url: string | null;
   verified: boolean;
+  /** The brand's own page says registration is optional, so we do not remind. */
+  optional?: boolean;
 }
 
 export const BRAND_REGISTRATION_TABLE: BrandRegistrationEntry[] = [
-  { brand: "Samsung", aliases: ["samsung", "galaxy"], url: "https://www.samsung.com/us/support/register/", verified: true },
+  { brand: "Samsung", aliases: ["samsung"], url: "https://www.samsung.com/us/support/register/", verified: true },
   { brand: "LG", aliases: ["lg"], url: "https://www.lg.com/us/support/product-registration", verified: true },
   { brand: "Sony", aliases: ["sony"], url: "https://productregistration.sony.com/", verified: true },
   { brand: "Dyson", aliases: ["dyson"], url: "https://www.dyson.com/registration", verified: true },
   { brand: "Bose", aliases: ["bose"], url: "https://www.bose.com/product-registration", verified: true },
   { brand: "Breville", aliases: ["breville"], url: "https://www.breville.com/en-us/product-registration", verified: true },
-  { brand: "Instant Pot", aliases: ["instant pot", "instant brands", "instant vortex", "instant"], url: "https://instantpot.com/pages/register", verified: true },
+  { brand: "Instant Pot", aliases: ["instant pot", "instant brands", "instant vortex"], url: "https://instantpot.com/pages/register", verified: true },
   { brand: "DeWalt", aliases: ["dewalt", "de walt"], url: "https://www.dewalt.com/en-us/resources/my-dewalt", verified: true },
-  { brand: "Milwaukee", aliases: ["milwaukee"], url: "https://www.milwaukeetool.com/Support/Registration-and-Warranty", verified: true },
+  { brand: "Milwaukee", aliases: ["milwaukee"], url: "https://www.milwaukeetool.com/Support/Registration-and-Warranty", verified: true, optional: true },
   { brand: "GE Appliances", aliases: ["ge appliances", "ge profile", "ge cafe", "ge"], url: "https://www.geappliances.com/register", verified: true },
   { brand: "Nikon", aliases: ["nikon"], url: "https://www.nikonusa.com/register", verified: true },
   // Known brands whose official registration page could not be verified from
@@ -55,15 +63,6 @@ export const BRAND_REGISTRATION_TABLE: BrandRegistrationEntry[] = [
 export const REGISTRATION_NEUTRAL_NOTE =
   "Some brands require or recommend registration. Check the brand's page for its terms.";
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function containsAlias(haystack: string, alias: string): boolean {
-  const re = new RegExp("(^|[^a-z0-9])" + escapeRegExp(alias) + "([^a-z0-9]|$)", "i");
-  return re.test(haystack);
-}
-
 /** Finds a known brand in the item name first, then the store name. */
 export function lookupBrand(
   itemName: string,
@@ -73,7 +72,7 @@ export function lookupBrand(
     const text = (source ?? "").toLowerCase();
     if (!text.trim()) continue;
     for (const entry of BRAND_REGISTRATION_TABLE) {
-      if (entry.aliases.some((alias) => containsAlias(text, alias))) {
+      if (entry.aliases.some((alias) => containsPhrase(text, alias))) {
         return entry;
       }
     }
@@ -92,6 +91,12 @@ export function guessBrandLabel(itemName: string, storeName = ""): string {
   if (first && !/^\d/.test(first)) return first;
   return storeName.trim() || "product";
 }
+
+/**
+ * Practice registration form that ships with the app. Sample purchases use it
+ * because their brands are made up. Nothing typed there is sent anywhere.
+ */
+export const SAMPLE_REGISTRATION_PATH = "/sample-registration.html";
 
 export function isHttpUrl(value: string | null | undefined): boolean {
   if (!value) return false;
@@ -147,7 +152,7 @@ export function getRegistrationInfo(
 
   let url: string;
   let urlKind: RegistrationInfo["urlKind"];
-  if (isHttpUrl(item.registrationUrl)) {
+  if (item.registrationUrl === SAMPLE_REGISTRATION_PATH || isHttpUrl(item.registrationUrl)) {
     url = item.registrationUrl as string;
     urlKind = "saved";
   } else if (brandEntry?.url) {
@@ -224,7 +229,9 @@ export interface RegistrationReminderHit {
  * Registration reminder schedule.
  * - With a deadline: same lead-day buckets as return reminders, before the deadline.
  * - Without a deadline: 3 days after purchase, then weekly, up to 4 times
- *   (purchase + 3, +10, +17, +24 days).
+ *   (purchase + 3, +10, +17, +24 days). Each one stays listed for its week.
+ * - Applies to items marked as needing registration, items with a saved
+ *   deadline, and items that have a registration page (see reminder-rules).
  */
 export function getRegistrationReminderHit(
   item: TrackedItem,
@@ -233,8 +240,16 @@ export function getRegistrationReminderHit(
   matchesLeadDays: (daysLeft: number, leadDays: number[]) => boolean
 ): RegistrationReminderHit | null {
   const info = getRegistrationInfo(item, referenceDate);
-  if (info.status !== "not_started") return null;
-  if (info.needed !== "yes") return null;
+  if (
+    !wantsRegistrationReminder({
+      needed: info.needed,
+      status: info.status,
+      deadline: info.deadline,
+      url: item.registrationUrl,
+    })
+  ) {
+    return null;
+  }
 
   if (info.deadline) {
     const daysLeft = daysBetween(referenceDate, info.deadline);
@@ -245,12 +260,29 @@ export function getRegistrationReminderHit(
   }
 
   const sincePurchase = daysBetween(item.purchaseDate, referenceDate);
-  for (let k = 0; k < 4; k += 1) {
-    if (sincePurchase === 3 + 7 * k) {
-      return { date: referenceDate, daysLeft: 0, occurrence: k + 1 };
+  const step = dueRegistrationStep(sincePurchase);
+  if (step === null) return null;
+  return {
+    date: addDays(item.purchaseDate, REGISTRATION_STEPS[step - 1]),
+    daysLeft: 0,
+    occurrence: step,
+  };
+}
+
+/** Model number from the reviewed label, or from the "Model:" note. */
+export function getItemModel(item: Pick<TrackedItem, "labelData" | "notes">): string {
+  try {
+    const label = item.labelData ? JSON.parse(item.labelData) : null;
+    if (label && typeof label.modelNumber === "string" && label.modelNumber.trim()) {
+      return label.modelNumber.trim();
     }
+  } catch {
+    // Ignore malformed older data.
   }
-  return null;
+  const note = (item.notes ?? "")
+    .split(" · ")
+    .find((part) => /^model(?: number| no\.?)?\s*:/i.test(part.trim()));
+  return note ? note.slice(note.indexOf(":") + 1).trim() : "";
 }
 
 export interface RegistrationDetailRow {
@@ -268,8 +300,13 @@ export function buildRegistrationDetails(
     { key: "email", label: "Email", value: owner.email.trim() },
     { key: "product", label: "Product", value: item.itemName },
     {
+      key: "model",
+      label: "Model number",
+      value: getItemModel(item),
+    },
+    {
       key: "serial",
-      label: "Model / serial number",
+      label: "Serial number",
       value: (item.serialNumber ?? "").trim(),
     },
     { key: "store", label: "Store", value: item.storeName },
@@ -306,7 +343,7 @@ export function suggestRegistrationForNewItem(
 ): { registrationNeeded: RegistrationNeeded; registrationUrl: string | null } {
   const brand = lookupBrand(itemName, storeName);
   return {
-    registrationNeeded: "unknown",
+    registrationNeeded: brand?.optional ? "no" : "unknown",
     registrationUrl: brand?.url ?? null,
   };
 }

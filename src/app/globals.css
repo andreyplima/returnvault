@@ -241,3 +241,15 @@ body {
     100vw - 2.5rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)
   );
 }
+
+/* Phones: 44px touch targets, and 16px fields so iPhone does not zoom in. */
+@media (max-width: 767px) {
+  .btn-interactive {
+    min-height: 44px;
+  }
+  input:not([type="checkbox"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}

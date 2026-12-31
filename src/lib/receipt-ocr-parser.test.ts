@@ -73,7 +73,8 @@ describe("browser receipt text parser", () => {
       ["DeWalt 20V Drill", 149, 1],
     ]);
     expect(r.items[0].serialNumber).toBe("5G8K2241");
-    expect(r.items[2].serialNumber).toBe("DCD771C2");
+    expect(r.items[2].serialNumber).toBeNull();
+    expect(r.items[2].modelNumber).toBe("DCD771C2");
     expect(r.subtotal).toBe(568.97);
     expect(r.tax).toBe(37.69);
     expect(r.total).toBe(606.66);

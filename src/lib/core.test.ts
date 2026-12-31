@@ -4,7 +4,7 @@ import {
   runReminderHandler,
 } from "../../amplify/functions/send-reminders/handler";
 import { composeClaimLetterLocally } from "./claim-writer";
-import { resetDemoSamplesOnly, saveLocalItems } from "./data-adapter";
+import { refreshOutdatedSamples, resetDemoSamplesOnly, saveLocalItems } from "./data-adapter";
 import {
   addDays,
   addMonths,
@@ -13,6 +13,7 @@ import {
   getReturnCountdown,
   getUpcomingReminders,
   getWarrantyStatus,
+  todayIso,
 } from "./dates";
 import {
   parseOrderEmailLocally,
@@ -77,19 +78,19 @@ describe("ReturnVault deterministic date and ledger math", () => {
     const items = buildDemoItems(REF_DATE);
     const urgent = filterItems(items, "urgent", "", REF_DATE);
     expect(urgent.map((i) => i.id)).toEqual([
-      "demo-bestbuy-xm5",
-      "demo-apple-watch",
+      "demo-headphones",
+      "demo-watch",
     ]);
 
-    const searchCostco = filterItems(items, "all", "costco", REF_DATE);
-    expect(searchCostco).toHaveLength(1);
-    expect(searchCostco[0].storeName).toBe("Costco Wholesale");
+    const search = filterItems(items, "all", "warehouse", REF_DATE);
+    expect(search).toHaveLength(1);
+    expect(search[0].storeName).toBe("Demo Warehouse Club");
   });
 
   it("respects individual lead-day buckets, empty selection, and REMINDER_DEFAULT_LEAD_DAYS", () => {
     const items = buildDemoItems(REF_DATE);
     // Assert on return reminders only: demo data also carries warranty
-    // registration reminders (Sony due in 3 days, DeWalt no-deadline weekly).
+    // registration reminders (headphones due in 3 days, drill weekly).
     const reminders = getUpcomingReminders(
       items,
       DEFAULT_REMINDER_PREFS,
@@ -124,9 +125,10 @@ describe("ReturnVault deterministic date and ledger math", () => {
 describe("Receipt extraction, storage safety, claim letters, and scheduled SES reminders", () => {
   it("parses Amazon order emails containing Apple products as Amazon and never invents missing prices", () => {
     const extracted = parseOrderEmailLocally(SAMPLE_ORDER_EMAIL);
-    expect(extracted.storeName).toBe("Amazon");
+    expect(extracted.storeName).toBe("Demo Online Store");
+    expect(extracted.purchaseDate).toBe(addDays(todayIso(), -3));
     expect(extracted.items[1]).toMatchObject({
-      itemName: "Anker 240W Braided USB-C Charging Cable",
+      itemName: "240W Braided USB-C Charging Cable",
       price: 18.99,
       quantity: 2,
     });
@@ -156,11 +158,14 @@ Your pickup order is ready.`;
     const parsedNoPrice = parseOrderEmailLocally(noPriceEmail);
     expect(parsedNoPrice.items[0].price).toBe(0);
     expect(parsedNoPrice.confidenceNote).toContain("No item price detected");
+    // An email without a date must not be saved as bought today.
+    expect(parsedNoPrice.purchaseDate).toBe("");
+    expect(parsedNoPrice.lowConfidenceFields).toContain("purchaseDate");
   });
 
-  it("does not substitute synthetic Dyson/Sony purchases for user-uploaded filenames", () => {
+  it("does not substitute sample purchases for user-uploaded filenames", () => {
     const demoExtract = parseReceiptPhotoLocally(SAMPLE_RECEIPT_PHOTO_NAME, true);
-    expect(demoExtract.storeName).toBe("Target");
+    expect(demoExtract.storeName).toBe("Demo Corner Market");
     expect(demoExtract.items).toHaveLength(2);
 
     const realUserUpload = parseReceiptPhotoLocally("target-groceries.jpg", false);
@@ -211,6 +216,14 @@ Your pickup order is ready.`;
     expect(resetRes.ok).toBe(true);
     expect(resetRes.items.some((i) => i.id === "user-custom-1")).toBe(true);
     expect(resetRes.items.filter((i) => i.id.startsWith("demo-"))).toHaveLength(6);
+
+    // Samples from an earlier version are swapped; the person's own item stays.
+    const old = { ...userItem, id: "demo-old-sample" };
+    const refreshed = refreshOutdatedSamples([userItem, old]);
+    expect(refreshed[0].id).toBe("user-custom-1");
+    expect(refreshed).toHaveLength(7);
+    expect(refreshed.some((i) => i.id === "demo-old-sample")).toBe(false);
+    expect(refreshOutdatedSamples([userItem])).toEqual([userItem]);
   });
 
   it("distinguishes warranty vs return reminder wording and executes scheduled SES sweep", async () => {

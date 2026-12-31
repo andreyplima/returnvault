@@ -34,7 +34,7 @@ function loadTs(file) {
 }
 
 const { getBookmarklet } = loadTs(path.join(root, "src/lib/bookmarklet.ts"));
-const { encodePacket, packetFragment, normalizePacket } = loadTs(path.join(root, "src/lib/registration-packet.ts"));
+const { encodePacket, normalizePacket } = loadTs(path.join(root, "src/lib/registration-packet.ts"));
 const source = decodeURIComponent(getBookmarklet().slice("javascript:".length));
 
 const packet = normalizePacket({
@@ -99,8 +99,8 @@ try {
   assert.match(summary, /did not submit/);
   console.log("PASS standard form, clipboard");
 
-  await p.goto(packetFragment(base + "/separate", packet));
-  await p.evaluate(() => navigator.clipboard.writeText("unrelated"));
+  await p.goto(base + "/separate");
+  await p.evaluate((text) => navigator.clipboard.writeText(text), encodePacket(packet));
   summary = await run(p);
   await check(p, {
     f1: "5G8K2241", f2: "WH-1000XM6", f3: "Zoë Rivera", f4: packet.email,
@@ -108,11 +108,10 @@ try {
   }, byId);
   assert.match(summary, /Store \(no matching option\)/);
   assert.match(summary, /How did you hear about us/);
-  assert.equal(new URL(p.url()).hash, "");
   assert.equal(await p.locator("#dup-date").nth(0).inputValue(), "");
   assert.equal(await p.locator('[data-check="purchase"]').inputValue(), "12/17/2026");
   assert.equal(await p.locator("#place-of-purchase-search").inputValue(), "Best Buy");
-  console.log("PASS separate date fields, URL fragment");
+  console.log("PASS separate date fields");
 
   await p.goto(base + "/attributes");
   await p.evaluate(() => {

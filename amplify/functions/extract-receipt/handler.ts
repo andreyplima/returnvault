@@ -1,6 +1,7 @@
 import { inferCategoryAndWarranty, suggestReturnWindow } from "../../../src/lib/retailers";
 import { loadReceiptImage, type ImageArguments, type ImageEvent } from "../shared/images";
 import { generateStructured, nullable, objectSchema } from "../shared/openai";
+import { countUsage } from "../shared/usage";
 import { handleRegistration, type RegistrationEvent } from "./registration";
 
 const CATEGORIES = ["Electronics", "Audio", "Home", "Tools", "Apparel", "Outdoor", "General"];
@@ -107,7 +108,7 @@ export function normalizeReceipt(data: Record<string, unknown>): Record<string, 
       quantity,
       suggestedWarrantyMonths: inferred.warrantyMonths,
       warrantyReason: "Estimate: " + inferred.warrantyReason,
-      serialNumber: str(it.serialNumber) ?? str(it.modelNumber),
+      serialNumber: str(it.serialNumber),
       modelNumber: str(it.modelNumber),
       brand: str(it.brand),
       registrationNeeded: "unknown",
@@ -178,6 +179,7 @@ export const handler = async (event: ExtractEvent | RegistrationEvent): Promise<
     if (email.length > 30_000) throw new Error("Order email is too long.");
     text = "Extract the purchase details from this order email:" + String.fromCharCode(10, 10) + email;
   }
+  await countUsage(event.identity?.sub, "ai");
   const result = await generateStructured(
     {
       name: "receipt_extraction",

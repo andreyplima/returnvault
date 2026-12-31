@@ -11,6 +11,13 @@ import {
   type AttributeValue,
 } from "@aws-sdk/client-dynamodb";
 import { SESClient, SendEmailCommand } from "@aws-sdk/client-ses";
+import {
+  dueLeadDay,
+  dueRegistrationStep,
+  easternDate,
+  wantsRegistrationReminder,
+} from "../../../src/lib/reminder-rules";
+import { countUsage } from "../shared/usage";
 
 export interface SendReminderArguments {
   kind?: "return" | "warranty" | "registration" | string | null;
@@ -70,6 +77,27 @@ function diffUtcDays(fromIso: string, toIso: string): number {
   const start = Date.UTC(fy, (fm || 1) - 1, fd || 1);
   const end = Date.UTC(ty, (tm || 1) - 1, td || 1);
   return Math.round((end - start) / 86_400_000);
+}
+
+/** One line, bounded length: these values come from the caller. */
+function clean(value: unknown, max: number): string {
+  return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/**
+ * Earlier versions recorded the day a reminder was sent instead of its step.
+ * This finds the step for such a record, so nobody gets the same one twice.
+ */
+function sentOnLegacyDate(
+  markers: string[],
+  prefix: string,
+  isSameStep: (sentOn: string) => boolean
+): boolean {
+  return markers.some((m) => {
+    if (!m.startsWith(prefix)) return false;
+    const sentOn = m.slice(prefix.length);
+    return /^\d{4}-\d{2}-\d{2}$/.test(sentOn) && isSameStep(sentOn);
+  });
 }
 
 export function buildReminderEmailText(params: {
@@ -232,7 +260,7 @@ export async function runReminderHandler(
 
     if (!verifiedOwnerEmail) {
       throw new Error(
-        "Authenticated Cognito user with a verified email address is required to send SES reminders."
+        "Sign in with a verified email address to send reminders."
       );
     }
 
@@ -244,14 +272,15 @@ export async function runReminderHandler(
           : "return";
     const { subject, textBody } = buildReminderEmailText({
       kind,
-      itemName: event.arguments.itemName,
-      storeName: event.arguments.storeName,
+      itemName: clean(event.arguments.itemName, 150),
+      storeName: clean(event.arguments.storeName, 100),
       price: event.arguments.price,
-      deadlineDate: event.arguments.returnDeadline,
+      deadlineDate: clean(event.arguments.returnDeadline, 10),
       daysLeft: event.arguments.daysLeft,
-      orderNumber: event.arguments.orderNumber,
+      orderNumber: clean(event.arguments.orderNumber, 60) || null,
       appUrl,
     });
+    await countUsage(event.identity?.sub, "email", ddb);
 
     const result = await ses.send(
       new SendEmailCommand({
@@ -275,13 +304,13 @@ export async function runReminderHandler(
     };
   }
 
-  // 2. Scheduled daily EventBridge sweep with full pagination, verified Cognito email lookup,
+  // 2. Scheduled EventBridge sweep (8 AM and noon US Eastern) with full pagination, verified Cognito email lookup,
   //    default lead-day fallback for owners without custom ReminderPreference rows,
   //    and atomic pre-send conditional deduplication so retries never double-send.
   const itemTable = process.env.TRACKED_ITEM_TABLE_NAME ?? "";
   const prefTable = process.env.REMINDER_PREF_TABLE_NAME ?? "";
   const logTable = process.env.REMINDER_LOG_TABLE_NAME ?? "";
-  const today = event.referenceDate ?? new Date().toISOString().slice(0, 10);
+  const today = event.referenceDate ?? easternDate();
 
   if (!itemTable || !prefTable) {
     throw new Error(
@@ -350,61 +379,50 @@ export async function runReminderHandler(
       daysLeft: number;
       marker: string;
     }[] = [];
-    if (returnDeadline) {
-      const rDays = diffUtcDays(today, returnDeadline);
-      if (rDays >= 0 && pref.leadDays.includes(rDays)) {
-        candidates.push({
-          kind: "return",
-          deadline: returnDeadline,
-          daysLeft: rDays,
-          marker: `return:${returnDeadline}:${today}`,
-        });
-      }
-    }
-    if (warrantyEndDate && pref.warrantyDays > 0) {
-      const wDays = diffUtcDays(today, warrantyEndDate);
+    const addDeadline = (
+      kind: "return" | "warranty" | "registration",
+      deadline: string,
+      leads: number[]
+    ) => {
+      const daysLeft = diffUtcDays(today, deadline);
+      const lead = dueLeadDay(daysLeft, leads);
+      if (lead === null) return;
+      const prefix = `${kind}:${deadline}:`;
       if (
-        wDays >= 0 &&
-        (wDays === pref.warrantyDays || wDays === 7 || wDays === 1) &&
-        wDays <= pref.warrantyDays
+        sentOnLegacyDate(
+          sentMarkers,
+          prefix,
+          (sentOn) => dueLeadDay(diffUtcDays(sentOn, deadline), leads) === lead
+        )
       ) {
-        candidates.push({
-          kind: "warranty",
-          deadline: warrantyEndDate,
-          daysLeft: wDays,
-          marker: `warranty:${warrantyEndDate}:${today}`,
-        });
+        return;
       }
+      candidates.push({ kind, deadline, daysLeft, marker: `${prefix}lead${lead}` });
+    };
+    if (returnDeadline) addDeadline("return", returnDeadline, pref.leadDays);
+    if (warrantyEndDate && pref.warrantyDays > 0) {
+      const leads = [pref.warrantyDays, 7, 1].filter((d) => d <= pref.warrantyDays);
+      addDeadline("warranty", warrantyEndDate, leads);
     }
 
-    // Warranty registration reminders: only items marked as needing registration
-    // that are not yet registered (or marked not needed).
-    const registrationNeeded = readStr(row.registrationNeeded);
-    const registrationStatus = readStr(row.registrationStatus) || "not_started";
     const registrationDeadline = readStr(row.registrationDeadline);
     const purchaseDate = readStr(row.purchaseDate);
-    if (registrationNeeded === "yes" && registrationStatus === "not_started") {
+    if (
+      wantsRegistrationReminder({
+        needed: readStr(row.registrationNeeded),
+        status: readStr(row.registrationStatus),
+        deadline: registrationDeadline,
+        url: readStr(row.registrationUrl),
+      })
+    ) {
       if (registrationDeadline) {
-        const gDays = diffUtcDays(today, registrationDeadline);
-        if (gDays >= 0 && pref.leadDays.includes(gDays)) {
-          candidates.push({
-            kind: "registration",
-            deadline: registrationDeadline,
-            daysLeft: gDays,
-            marker: `registration:${registrationDeadline}:${today}`,
-          });
-        }
+        addDeadline("registration", registrationDeadline, pref.leadDays);
       } else if (purchaseDate) {
         // No deadline saved: 3 days after purchase, then weekly, up to 4 times.
-        const since = diffUtcDays(purchaseDate, today);
-        const occurrence = [3, 10, 17, 24].indexOf(since);
-        if (occurrence >= 0) {
-          candidates.push({
-            kind: "registration",
-            deadline: today,
-            daysLeft: 0,
-            marker: `registration:nodl:${occurrence + 1}:${today}`,
-          });
+        const step = dueRegistrationStep(diffUtcDays(purchaseDate, today));
+        const marker = `registration:nodl:${step}`;
+        if (step !== null && !sentOnLegacyDate(sentMarkers, marker + ":", () => true)) {
+          candidates.push({ kind: "registration", deadline: today, daysLeft: 0, marker });
         }
       }
     }
@@ -458,11 +476,15 @@ export async function runReminderHandler(
           ) {
             continue;
           }
-          throw err;
+          // One failed write must not stop everyone else's reminders. The noon
+          // run tries this one again.
+          console.error("Reminder log write failed for item", itemId, err);
+          continue;
         }
       }
 
       try {
+        await countUsage(ownerSub, "reminder", ddb);
         await ses.send(
           new SendEmailCommand({
             Source: fromEmail,
@@ -484,23 +506,30 @@ export async function runReminderHandler(
             )
             .catch(() => {});
         }
-        // Isolate single-recipient SES delivery errors so other owners in the daily sweep still receive reminders
-        console.error("SES delivery failed for item", itemId, sesErr);
+        // One failed email must not stop everyone else's reminders.
+        console.error("Reminder not sent for item", itemId, sesErr);
         continue;
       }
 
       currentMarkers.push(cand.marker);
       sentCount += 1;
-      await ddb.send(
-        new UpdateItemCommand({
-          TableName: itemTable,
-          Key: { id: { S: itemId } },
-          UpdateExpression: "SET reminderSentDates = :dates",
-          ExpressionAttributeValues: {
-            ":dates": { L: currentMarkers.map((m) => ({ S: m })) },
-          },
-        })
-      );
+      await ddb
+        .send(
+          new UpdateItemCommand({
+            TableName: itemTable,
+            Key: { id: { S: itemId } },
+            UpdateExpression: "SET reminderSentDates = :dates",
+            // Do not bring back an item its owner deleted during this run.
+            ConditionExpression: "attribute_exists(id)",
+            ExpressionAttributeValues: {
+              ":dates": { L: currentMarkers.map((m) => ({ S: m })) },
+            },
+          })
+        )
+        .catch((err: unknown) => {
+          // The log entry above already prevents a second email.
+          console.error("Could not mark reminder on item", itemId, err);
+        });
     }
   }
 
