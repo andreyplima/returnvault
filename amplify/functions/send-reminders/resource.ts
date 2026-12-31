@@ -18,7 +18,8 @@ export const sendReminders = defineFunction({
   timeoutSeconds: 300,
   memoryMB: 256,
   environment: {
-    SES_FROM_EMAIL: process.env.SES_FROM_EMAIL ?? "reminders@example.com",
+    // No sender means email reminders are paused.
+    SES_FROM_EMAIL: process.env.SES_FROM_EMAIL ?? "",
     APP_URL: process.env.NEXT_PUBLIC_APP_URL ?? "https://main.dp6mtxk8pyqsq.amplifyapp.com",
   },
 });

@@ -240,6 +240,7 @@ Your pickup order is ready.`;
     expect(warrantyMail.textBody).not.toContain("left to return");
 
     process.env.TRACKED_ITEM_TABLE_NAME = "TrackedItem-test";
+    process.env.SES_FROM_EMAIL = "sender@example.com";
     process.env.REMINDER_PREF_TABLE_NAME = "ReminderPref-test";
     process.env.REMINDER_LOG_TABLE_NAME = "ReminderLog-test";
     process.env.USER_POOL_ID = "us-east-1_TestPool";
