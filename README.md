@@ -37,7 +37,7 @@ Every value read from a receipt can be edited, and missing values stay empty ins
 
 ## How it was built
 
-ReturnVault was built with AI coding tools, including Grok, Gemini, and Claude Code, on AWS Amplify Gen 2. The first version was made before the **AWS Agent Toolkit Amplify skill** (`aws-amplify`) was installed. The skill was added the same afternoon and guided the backend review and the fixes that followed. The log of the last review is in [`docs/amplify-skill-review.md`](docs/amplify-skill-review.md).
+ReturnVault was built with AI coding tools, including Grok, Gemini, and Claude Code, on AWS Amplify Gen 2. The first version and the features added on December 30, 2026 were made without the **AWS Agent Toolkit Amplify skill** (`aws-amplify`). On December 31, the skill guided a review of the backend and the fixes that followed. The log of the last review is in [`docs/amplify-skill-review.md`](docs/amplify-skill-review.md).
 
 ```bash
 aws agent-toolkit add-skill --skill-name aws-amplify
