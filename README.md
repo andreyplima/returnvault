@@ -84,6 +84,10 @@ The reminder function runs at 8 AM US Eastern time, and again at noon to catch u
 
 A new Amazon SES account is in a **sandbox**: it can send only to addresses you verified in SES. To email every user, request production access in the SES console. Reminders inside the app work either way.
 
+### Account code emails
+
+Sign-up and password codes come from Amazon Cognito's shared address, which often lands in spam. To send them from your own domain, set `AUTH_FROM_EMAIL` when you publish the backend. **Do this only after SES production access is approved.** In the SES sandbox, codes would reach verified addresses only, so nobody new could sign up. The domain must be verified in SES in the same region.
+
 ### Registration links
 
 ReturnVault uses its own list of official brand pages first, then a web search limited to the brand's website. A link is shared between users only when it is on a website from the built-in brand list, and it expires after 30 days. Your personal details are copied to your clipboard and are never put in a link.
@@ -143,6 +147,7 @@ See [`config/env.sample.txt`](config/env.sample.txt). Never commit keys or `.env
 | `OPENAI_FALLBACK_MODEL` | `gpt-6.1-terra` | Used if the main model rejects a request |
 | `BEDROCK_FALLBACK_ENABLED`, `BEDROCK_MODEL_ID` | `false`, none | Optional Bedrock fallback |
 | `SES_FROM_EMAIL` | `reminders@example.com` | Verified sender address |
+| `AUTH_FROM_EMAIL` | not set | Sender for sign-up and password codes. Set it only after SES production access is approved |
 | `NEXT_PUBLIC_APP_URL` | the live app | Link inside reminder emails |
 | `REMINDER_DEFAULT_LEAD_DAYS` | `7,3,1` | Default reminder days |
 | `AI_RESERVED_CONCURRENCY` | not set | Caps how many copies of each AI function run at once. Leave it unset on a new AWS account: many allow only 10 in total, and the deploy would fail |

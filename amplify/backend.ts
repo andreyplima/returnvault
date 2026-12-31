@@ -1,5 +1,5 @@
 import { defineBackend } from "@aws-amplify/backend";
-import { RemovalPolicy } from "aws-cdk-lib";
+import { RemovalPolicy, Stack } from "aws-cdk-lib";
 import { AttributeType, BillingMode, Table } from "aws-cdk-lib/aws-dynamodb";
 import { Effect, PolicyStatement } from "aws-cdk-lib/aws-iam";
 import { auth } from "./auth/resource";
@@ -39,6 +39,26 @@ if (Number.isInteger(aiConcurrency) && aiConcurrency > 0) {
   for (const fn of [backend.extractReceipt, backend.draftClaim]) {
     fn.resources.cfnResources.cfnFunction.reservedConcurrentExecutions = aiConcurrency;
   }
+}
+
+// Optional: send account codes from your own domain through Amazon SES instead of
+// Cognito's shared address, which often lands in spam. Turn it on only after SES
+// production access is approved: in the SES sandbox, codes would reach verified
+// addresses only, so nobody new could sign up. The domain must be verified in SES.
+const authFromEmail = process.env.AUTH_FROM_EMAIL?.trim();
+if (authFromEmail) {
+  const domain = /^[^\s@<>]+@([^\s@<>]+\.[^\s@<>]+)$/.exec(authFromEmail)?.[1];
+  if (!domain) throw new Error("AUTH_FROM_EMAIL must be a plain email address.");
+  const { cfnUserPool } = backend.auth.resources.cfnResources;
+  cfnUserPool.emailConfiguration = {
+    emailSendingAccount: "DEVELOPER",
+    from: `ReturnVault <${authFromEmail}>`,
+    sourceArn: Stack.of(cfnUserPool).formatArn({
+      service: "ses",
+      resource: "identity",
+      resourceName: domain,
+    }),
+  };
 }
 
 const bedrockPolicy = new PolicyStatement({

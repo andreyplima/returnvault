@@ -223,6 +223,9 @@ export function AuthPanel({ view, onChangeView, onSignedIn }: AuthPanelProps) {
               onChange={(e) => setCode(e.target.value)}
               className={inputClass}
             />
+            <span className="mt-1 block text-[13px]">
+              No email after a minute? Check your spam folder.
+            </span>
           </label>
         )}
         {needsPassword && (
@@ -239,6 +242,12 @@ export function AuthPanel({ view, onChangeView, onSignedIn }: AuthPanelProps) {
             />
             {newPassword && <span className="mt-1 block text-[13px]">{PASSWORD_HINT}</span>}
           </label>
+        )}
+        {view === "signup" && (
+          <p className="text-[13px] text-[#47545C]">
+            With an account, ReturnVault emails you before a return window or warranty ends. You
+            can turn these emails off under Deadline reminders.
+          </p>
         )}
         <button
           type="submit"
