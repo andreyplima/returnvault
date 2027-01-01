@@ -37,10 +37,9 @@ Every value read from a receipt can be edited, and missing values stay empty ins
 
 ## How it was built
 
-ReturnVault was built with AI coding tools, including Grok, Gemini, and Claude Code, on AWS Amplify Gen 2. It happened in two steps:
+ReturnVault was built by directing AI coding tools, including Grok, Gemini, and Claude Code, on AWS Amplify Gen 2.
 
-1. The first version and the features added on December 30, 2026 were made without the **AWS Agent Toolkit Amplify skill** (`aws-amplify`).
-2. On December 31, the skill guided a review and fixes ([log](docs/amplify-skill-review.md)). Then Claude Code rebuilt the whole backend in [`amplify/`](amplify/) with the skill, starting from its scaffold. The [build log](docs/amplify-skill-build-log.md) says which skill guidance led to what, and what was carried over.
+The backend in [`amplify/`](amplify/) was built with the **AWS Agent Toolkit Amplify skill** (`aws-amplify`), starting from its scaffold, and tested on a separate copy on AWS before it was switched on. The [build log](docs/amplify-skill-build-log.md) is the full record: which skill guidance led to what, what was carried over, and what the skill was not used for. The [review log](docs/amplify-skill-review.md) covers the check before that.
 
 ```bash
 aws agent-toolkit add-skill --skill-name aws-amplify
@@ -122,7 +121,7 @@ npm run test:autofill
 
 ## Deploy
 
-You need AWS credentials for the account that owns the Amplify app. Publish the backend first, because the website relies on it. Use Node.js 22. The first version of the backend was published with Node 20 and fails on 22. The rebuilt one was published to a temporary test copy with Node 22 on December 31, 2026.
+You need AWS credentials for the account that owns the Amplify app. Publish the backend first, because the website relies on it. Use Node.js 22.
 
 1. Store the OpenAI key as an Amplify secret named `OPENAI_API_KEY`. For a personal test backend, run `npx ampx sandbox secret set OPENAI_API_KEY`.
 2. Optional, for reminder emails: verify a sender address in Amazon SES.
